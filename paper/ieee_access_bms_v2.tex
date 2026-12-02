@@ -1,0 +1,919 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[letterpaper,top=19mm,bottom=19mm,left=16mm,right=16mm,columnsep=6.5mm]{geometry}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\graphicspath{{figs/}}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{cite}
+\usepackage{hyperref}
+
+\definecolor{ieeeBlue}{RGB}{0,59,92}
+\definecolor{ieeeTeal}{RGB}{15,118,110}
+\definecolor{ieeeGray}{RGB}{71,85,105}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=ieeeBlue,
+  citecolor=ieeeBlue,
+  urlcolor=ieeeTeal,
+  pdftitle={Shift-Aware Embedded Battery Failure Intelligence: Sample-Efficient Recalibration, Lightweight Cross-Chemistry Adaptation, and Real-Time ESP32-S3 Deployment}
+}
+
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{subsubsection}}
+
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{\z@}%
+  {-2.2ex \@plus -0.6ex \@minus -.2ex}%
+  {1.2ex \@plus .2ex}%
+  {\normalfont\normalsize\bfseries\color{ieeeBlue}\MakeUppercase}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}%
+  {-1.8ex \@plus -0.5ex \@minus -.2ex}%
+  {0.8ex \@plus .2ex}%
+  {\normalfont\small\bfseries\itshape\color{ieeeBlue}}}
+\makeatother
+
+\setlength{\parskip}{3.5pt plus 1pt minus 1pt}
+\setlength{\parindent}{1em}
+\captionsetup{font=footnotesize,labelfont={bf,color=ieeeBlue}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{ieeeGray}\textit{IEEE Access} --- Full-Length Research Article}
+\fancyhead[R]{\footnotesize\color{ieeeGray}Shift-Aware Embedded Battery Failure Intelligence}
+\fancyfoot[C]{\footnotesize\color{ieeeGray}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\twocolumn[
+\begin{@twocolumnfalse}
+\noindent{\footnotesize\color{ieeeBlue}\textbf{PREPARED FOR IEEE ACCESS} \hfill \color{ieeeGray}Manuscript Draft --- Authorship Withheld for Review}
+\vspace{4pt}
+\hrule height 1.2pt \relax
+\vspace{10pt}
+
+{\LARGE\bfseries\color{ieeeBlue} Shift-Aware Embedded Battery Failure Intelligence: Sample-Efficient Recalibration, Lightweight Cross-Chemistry Adaptation, and Real-Time ESP32-S3 Deployment\par}
+\vspace{8pt}
+
+{\normalsize\bfseries Author Names Withheld for Review\par}
+{\footnotesize\color{ieeeGray} Institutional affiliations, funding acknowledgments, and correspondence details will be inserted prior to final submission.\par}
+\vspace{10pt}
+
+\noindent\textbf{\color{ieeeBlue}ABSTRACT}\hspace{0.6em}%
+{\small Battery management systems (BMS) in electric vehicles and stationary energy storage increasingly rely on machine-learning models to forecast impending cell failure. For threshold-based dispatch decisions, however, predicted probabilities must remain well calibrated after deployment rather than merely preserving ranking accuracy under tidy laboratory splits. When field operation introduces partial depth of discharge, temperature noise, and irregular rest intervals, probability calibration degrades rapidly even as discrimination stays stable. Conversely, when a deployed model encounters a new laboratory protocol or cathode chemistry without access to state-of-health (SOH) shortcuts, ranking itself collapses and post-hoc recalibration alone becomes insufficient.
+
+Extending our prior conference validity study on health-state shortcuts, this article presents a unified, shift-aware reliability framework built around a single monotonic discrete-time gradient-boosted hazard engine evaluated across 246 physically distinct cells spanning eight public cohorts and four cathode chemistries (LCO, LFP, NMC, and NCA; 234,597 discharge cycles). Across 20 physical-battery resplits on NASA Ames cells, a controlled factorial ablation attributes nearly all operational calibration degradation to partial discharge. Defining the field-data requirement as the minimum number of labeled cycles needed to satisfy an expected calibration error (ECE) tolerance of 0.15 with 90\% confidence, target-domain isotonic recalibration achieves recovery within 32 to 48 cycles across prediction horizons of 10 to 50 cycles, outperforms standalone domain-randomized retraining, and reduces high-consequence (20:1) dispatch cost below the clean baseline. Under shortcut-free cross-chemistry transfer where zero-shot ranking fails, a firmware-native topology-frozen leaf-weight refit paired with voltage-window alignment raises LCO-to-LFP discrimination on 141 Severson cells from 0.682 to 0.800 AUROC at 32 target cycles and reduces ECE from 0.666 to 0.020 at 64 cycles, whereas full retraining from scratch collapses to chance. Implemented as a flat binary C tree engine on an ESP32-S3 microcontroller with sub-millisecond inference and $1.1\times 10^{-6}$ numerical parity against Python, the proposed two-tier update scheme reduces over-the-air payload sizes by 99.5\% for recalibration lookup tables (0.25\,KiB) and 84.8\% for leaf-weight patches (6.98\,KiB), while a shallow depth-2, 100-tree ensemble fits in 9.39\,KiB of SRAM with lower shifted calibration error than deeper 47.4\,KiB models.}
+\vspace{6pt}
+
+\noindent{\footnotesize\textbf{\color{ieeeBlue}INDEX TERMS}\hspace{0.5em}Battery management systems (BMS), probability calibration, operational distribution shift, cross-chemistry transfer learning, discrete-time hazard modeling, sample complexity, embedded machine learning, ESP32-S3.}
+\vspace{8pt}
+\hrule height 0.6pt \relax
+\vspace{12pt}
+\end{@twocolumnfalse}
+]
+
+% =========================================================
+\section{Introduction}
+\label{sec:intro}
+% =========================================================
+
+Lithium-ion batteries underpin modern electric mobility and grid-scale energy storage, yet their electrochemical degradation follows nonlinear trajectories shaped by cathode chemistry, ambient temperature, C-rate, and duty-cycle history \cite{che2023ees,wang2025rser,preger2020snl,attia2022knees}. To safeguard assets and schedule preventative intervention, battery management systems (BMS) increasingly augment physics-based observers with data-driven prognostic models \cite{lu2023nature,massaoudi2024ojia,li2026jechem}. In grid ancillary services and fleet dispatch, however, a point estimate of remaining useful life (RUL) or a high area under the receiver operating characteristic curve (AUROC) is not sufficient. Dispatch decisions are governed by risk thresholds: if a BMS commits a pack whenever predicted failure probability within the next $H$ cycles falls below a threshold $\tau$, then the economic and safety validity of that policy depends directly on probability calibration \cite{naeini2015ece,guo2017calibration,thelen2024npj}. When predicted probabilities drift away from true empirical frequencies, an overconfident estimator commits unsafe cells while an underconfident estimator unnecessarily curtails healthy capacity.
+
+Most prognostic models are trained and validated on clean laboratory cycling campaigns with fixed depth-of-discharge (DoD) windows, tightly regulated thermal chambers, and uniform rest schedules \cite{bairwa2025scirep,jafari2024xgb,wang2024jes}. Field operation violates all three assumptions simultaneously: deployed packs experience partial discharge profiles, sensor and ambient temperature noise, and irregular rest durations \cite{liu2024apenergy,wang2025est}. In machine learning more broadly, dataset shift is well known to degrade predictive uncertainty far more severely than classification ranking \cite{ovadia2019shift,gawlikowski2023air,wu2026aimag}. Recent battery uncertainty studies confirm that source-calibrated conformal prediction intervals lose nominal coverage immediately across unseen cells, protocols, driving profiles, and chemistries \cite{mdpi2026conformal}. Yet existing prognostic literature leaves three critical engineering questions unanswered.
+
+First, when operational shift breaks probability calibration while preserving risk ranking, how many labeled field cycles are required to restore decision-grade probabilities without modifying the deployed model? Operators need an explicit sample-complexity law rather than ad-hoc recalibration heuristics, together with a rigorous comparison against expensive retraining alternatives such as domain randomization \cite{scheikl2023ral,guitalopez2025eaai} and a direct translation of calibration error into asymmetric dispatch cost \cite{aims2026risk}.
+
+Second, when deployment shift spans laboratories or cathode chemistries---for instance, transferring a model trained on lithium-cobalt-oxide (LCO) cells to lithium-iron-phosphate (LFP), nickel-cobalt-aluminum (NCA), or nickel-manganese-cobalt (NMC) fleets---how can a BMS adapt without relying on circular health-state shortcuts? In our accepted conference precursor \cite{siddiquee2026iccit}, we demonstrated that when SOH enters both the composite failure definition and the input vector, apparent cross-chemistry transfer (0.85--1.00 AUROC) is largely reproducible by an unfitted distance-to-threshold rule ($0.80 - \text{SOH}$, AUROC 0.912). Once SOH is removed from the feature vector or failure is defined by an exogenous endpoint, zero-shot tree transfer collapses toward chance. Because monotone post-hoc recalibrators cannot repair degraded ranking, cross-chemistry deployment requires a lightweight adaptation mechanism that restores representation alignment under strict label scarcity.
+
+Third, how can monotonic multi-horizon inference, distribution-shift detection, post-hoc recalibration, and cross-chemistry weight adaptation be co-designed to execute within the memory, latency, and over-the-air (OTA) bandwidth constraints of a low-cost microcontroller? Recent cross-chemistry transfer frameworks rely on Transformers, mixture-of-experts backbones, deep reinforcement learning, or test-time gradient adaptation \cite{zhu2025dat,sage2026cross,damoe2026batteries,acs2026drl,pang2026energy}, which exceed the SRAM budgets of commodity BMS controllers.
+
+\subsection{Research Objectives and Contributions}
+This article addresses all three gaps within a single, end-to-end engineering framework tailored to resource-constrained BMS hardware. Rather than deploying separate neural architectures for separate shift regimes, we unify a compact, monotonic discrete-time gradient-boosted hazard engine across eight public battery cohorts (246 physically distinct cells, four cathode chemistries, 234,597 cycle records) and validate the complete inference and OTA-update stack on an ESP32-S3 microcontroller. Relative to our accepted conference validity audit \cite{siddiquee2026iccit}---which examined SOH shortcuts on four datasets without operational shift recovery, sample-complexity laws, Battery Archive cohorts, lightweight weight adaptation, or embedded hardware validation---this journal article delivers five original contributions:
+
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+  \item \textit{Harmonized Operational Shift and Sample-Complexity Law:} Across 20 strict physical-battery resplits on NASA Ames cells (33 distinct physical batteries), we formulate a 90\%-confidence sample-complexity target $n^*(\epsilon)$, isolate partial discharge as the primary causal driver of calibration collapse via a 20-resplit seven-mechanism factorial ablation, reconcile domain-randomized retraining against frozen-model recalibration on identical paired splits, and quantify asymmetric dispatch-cost recovery across 5:1, 10:1, and 20:1 cost ratios.
+  \item \textit{Monotonic Discrete-Time Hazard Unification:} We demonstrate that independent fixed-horizon classifiers violate cumulative risk monotonicity on 32.3\% to 95.8\% of records and replace them with a single discrete-time survival-product hazard model guaranteeing 0.0\% monotonicity violations across all horizons.
+  \item \textit{Expanded Four-Chemistry, Eight-Cohort Validation:} We integrate 60 pre-registered Battery Archive cells across HNEI (NMC/LCO) and SNL (NCA, NMC, LFP) together with SNL leave-condition-out temperature and C-rate shift evaluations, unifying 246 physically distinct cells under leakage-free, shortcut-free protocols.
+  \item \textit{Firmware-Native Two-Tier Adaptation and Three-Zone BMS Policy:} Staying strictly inside a single compiled C tree engine, we pair Tier-1 recalibration lookup tables (0.25\,KiB) for calibration drift with Tier-2 topology-frozen leaf-weight refitting and voltage-window alignment (6.98\,KiB) for shortcut-free cross-chemistry transfer, governed by a label-free Wasserstein-1 drift trigger and a deterministic champion--challenger safety fallback.
+  \item \textit{ESP32-S3 Hardware and Compression Pareto Characterization:} We validate the serialized flat binary engine (\texttt{trees.bin}, 372,378 bytes across three ensembles; 45.92\,KiB for XGBoost) for sub-millisecond SRAM inference and $\le 1.1\times 10^{-6}$ Python parity, quantify exact OTA payload savings (84.8\%--99.5\%), and derive the SRAM-footprint versus recalibrated-ECE Pareto frontier showing that shallow depth-2 ensembles (9.39\,KiB) outperform deeper 47.4\,KiB models under shift.
+\end{enumerate}
+
+The remainder of this article is organized as follows. Section~\ref{sec:related} reviews recent literature from 2020 to 2026 across battery prognostics, calibration under shift, cross-chemistry transfer, and embedded BMS intelligence. Section~\ref{sec:method} formalizes the unified methodology, mathematical formulations, and three-zone operating algorithm. Section~\ref{sec:protocol} details the eight datasets, leakage-free experimental protocols, and ESP32-S3 hardware testbed. Section~\ref{sec:op_shift} presents operational-shift sample complexity, factorial attribution, domain randomization, and dispatch-cost results. Section~\ref{sec:cross_chem} evaluates four-chemistry generalization and compares Tier-1, Tier-2, and full retraining. Section~\ref{sec:embedded} characterizes embedded memory, latency, OTA payload savings, and compression trade-offs. Section~\ref{sec:discussion} examines threats to validity and limitations, and Section~\ref{sec:conclusion} concludes the study.
+
+% =========================================================
+\section{Related Work}
+\label{sec:related}
+% =========================================================
+
+To position this study accurately within contemporary battery and machine-learning research, we synthesize recent work (predominantly 2020--2026) across four intersecting threads and summarize direct comparisons in Table~\ref{tab:lit_comparison}.
+
+\subsection{Data-Driven Battery Prognostics and Public Benchmarks}
+Machine-learning prognostics for lithium-ion batteries has expanded rapidly across recurrent, convolutional, attention, and gradient-boosted families \cite{che2023ees,wang2025rser,massaoudi2024ojia,li2026jechem}. Deep architectures have achieved accurate SOH estimation without supplemental degradation experiments \cite{lu2023nature}, using cycle-level sequences \cite{bairwa2025scirep}, explainable feature engineering \cite{tetik2026jes}, and multi-scale jump-connection networks \cite{sun2025scirep}. Because full constant-current discharge curves are rarely observed in field assets, several recent studies extract health indicators from partial charging or discharging fragments \cite{liu2024apenergy,zhao2024apenergy,wang2025est,rastegarpanah2024batteries}, electrochemical impedance spectroscopy \cite{li2023egyr}, or single-cycle charging signatures \cite{chen2025energy}. Gradient-boosted decision trees such as XGBoost and LightGBM remain highly competitive on structured per-cycle BMS telemetry due to their low training variance and interpretability \cite{jafari2024xgb,li2026iwadic}.
+
+In parallel, community benchmarks have standardized evaluation across larger cell populations, including statistical lifetime modeling on the Severson fast-charging cohort \cite{severson2019,attia2021jes,nicolae2025tmlr}, multi-dataset open libraries \cite{dosreis2021egyai,wang2024jes,li2025wevj}, and the comprehensive BatteryLife benchmark spanning lithium-ion, sodium-ion, and zinc-ion chemistries \cite{batterylife2025}. Survival and hazard formulations have also begun replacing pure regression to capture censoring and time-to-event risk \cite{ibraheem2025egyai,li2024crps,yao2024batteries,thelen2024npj}. Nevertheless, standard prognostic evaluations remain centered on clean holdout splits and point-error metrics (RMSE, MAE), leaving post-deployment probability reliability largely unmeasured.
+
+\subsection{Probability Calibration and Uncertainty Under Distribution Shift}
+Calibration methods remap raw classifier scores to match empirical event probabilities via parametric sigmoids \cite{platt1999}, beta distributions \cite{kull2017beta}, temperature scaling \cite{guo2017calibration}, Bayesian binning \cite{naeini2015ece}, or nonparametric isotonic regression, with survival-specific calibration formalized by X-CAL \cite{goldstein2020xcal}. Under distribution shift, however, calibration deteriorates much faster than discrimination \cite{ovadia2019shift,levi2022sensors,gawlikowski2023air,wu2026aimag}. Recent 2026 benchmarks on tabular gradient-boosted trees and class-prevalence shift demonstrate that calibration quality and model architecture interact nontrivially under covariate perturbation, and that reporting AUROC alone conceals severe miscalibration in threshold-gated decisions \cite{mdpi2026make,zhang2026jcst,zadrozny2002kdd}.
+
+Conformal prediction provides distribution-free coverage guarantees under exchangeability \cite{angelopoulos2023conformal} and online tracking under adversarial shifts \cite{gibbs2024jmlr}. Applied to battery prognostics, recent work showed that source-calibrated conformal intervals for joint SOC and SOH collapse well below nominal 90\% coverage across held-out cells, discharge protocols, electric-vehicle driving profiles, and chemistries, requiring target-domain recalibration or fine-tuning to restore validity \cite{mdpi2026conformal}. Similarly, probabilistic incremental-capacity estimators \cite{mdpi2025probsoh} and risk-aware maintenance optimizers \cite{aims2026risk} highlight the operational consequences of uncalibrated intervals. Yet none of these studies establish a 90\%-confidence sample-complexity curve $n^*(\epsilon)$ mapping shift magnitude directly to label budget and asymmetric dispatch cost.
+
+\subsection{Cross-Chemistry and Cross-Domain Transfer Learning}
+Transferring health models across cathode chemistries (e.g., LCO, NMC, NCA, LFP) and cycling protocols is difficult because open-circuit voltage plateaus, knee onsets, and thermal sensitivities vary substantially across chemistries \cite{preger2020snl,attia2022knees,mdpi2025automl}. Recent solutions employ voltage sample entropy under fast charging \cite{dong2025tte}, Transformer--BiLSTM cross-chemistry encoders \cite{pang2026energy}, Domain-Adaptive Transformers with rotary embeddings and extreme learning machines \cite{zhu2025dat}, physics-informed regularized recurrent networks (SAGE) across five cathode families \cite{sage2026cross}, Domain-Adaptive Mixture-of-Experts (DA-MoE) with automated strategy gating \cite{damoe2026batteries}, window-based $\Delta\text{SOH}$ GRU attention \cite{ozarslan2026dsoh}, and deep reinforcement learning paired with test-time training \cite{acs2026drl}.
+
+While these architectures advance SOH and RUL point transfer, two limitations persist. First, as exposed in our prior conference study \cite{siddiquee2026iccit}, failure-risk transfer evaluations that retain SOH as both an input feature and a label-defining threshold measure health-state proximity rather than transferable degradation knowledge. Second, fine-tuning multi-layer neural backbones requires backpropagation infrastructure incompatible with low-power BMS microcontrollers. By contrast, topology-frozen leaf-weight refitting on gradient-boosted trees preserves the exact decision-tree binary structure while requiring only a lightweight convex update over sparse leaf indicators.
+
+\subsection{Embedded and Edge BMS Deployment}
+Bringing data-driven prognostics onto embedded BMS hardware requires co-optimizing memory footprint, deterministic latency, sensor interfacing, and OTA maintainability \cite{li2025wevj,massaoudi2024ojia}. Recent edge-AI efforts have explored TinyML health classifiers on ESP32 microcontrollers via TensorFlow Lite for Microcontrollers \cite{gujar2026tinyml}, lightweight tree ensembles \cite{chen2016xgb,ke2017lgbm}, and recurrent/hybrid BMS estimators \cite{xu2024plos,jin2021electronics,wang2021actuators}. However, existing embedded BMS prototypes typically deploy static offline-trained models without monotonic multi-horizon risk outputs, label-free shift monitoring, or compact OTA recalibration and cross-chemistry delta patching.
+
+\begin{table*}[!htbp]
+\centering
+\caption{Comparison of This Study Against Recent Battery Prognostics, Uncertainty Quantification, Cross-Chemistry, and Embedded BMS Literature (2024--2026)}
+\label{tab:lit_comparison}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.65cm} >{\raggedright\arraybackslash}p{2.15cm} >{\raggedright\arraybackslash}p{2.45cm} >{\raggedright\arraybackslash}p{2.35cm} c c c c}
+\toprule
+\textbf{Study} & \textbf{Prognostic Task} & \textbf{Shift / Scope} & \textbf{Calibration / UQ} & \textbf{No-SOH Audit?} & \textbf{$n^*(\epsilon)$ Map?} & \textbf{Dispatch Cost?} & \textbf{MCU / OTA?} \\
+\midrule
+\textbf{This Article} & Monotonic multi-horizon failure hazard & Operational (DoD, temp, rest), temp/C-rate, 4 chem.\ (8 cohorts) & Post-hoc LUT + Tier-2 leaf refit (ECE, MCE, Brier) & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} (5:1--20:1) & \textbf{Yes} (ESP32-S3) \\
+Zhang et al. (2026) \cite{mdpi2026conformal} & Joint SOC and SOH intervals & Cross-cell, protocol, EV profile, multi-chem. & Conformal intervals + 5-cycle recalibration & N/A & No & No & No \\
+Tanveer \& Kim (2026) \cite{sage2026cross} & Cross-chemistry SOH and RUL & 5 unseen cathode families (267 cells) & Empirical 90\% intervals (46--74\% cov.) & N/A & No & No & No \\
+Liu et al. (2026) \cite{damoe2026batteries} & Cross-dataset SOH regression & 7 public datasets (564 cells), LODO-CV & Point $R^2$ / RMSE only & N/A & No & No & No \\
+Zhu et al. (2025) \cite{zhu2025dat} & Cross-domain SOH and RUL & Cross-charge, discharge, chemistry & Point RMSE / MAE only & N/A & No & No & No \\
+Koukoyi et al. (2026) \cite{acs2026drl} & Online SOC and SOH & Dynamic loads, $-10$--$50^\circ$C, 6 chemistries & Point MAE only & N/A & No & No & No \\
+Bayat (2026) \cite{aims2026risk} & RUL and maintenance policy & Battery variability and OOD shift & Probabilistic intervals & N/A & No & \textbf{Yes} & No \\
+Gujar et al. (2026) \cite{gujar2026tinyml} & 3-class health classification & Single laboratory pack & Uncalibrated class labels & No & No & No & \textbf{Yes} (ESP32) \\
+Siddiquee et al.\ \cite{siddiquee2026iccit} & Failure-risk validity audit & Cross-dataset / chem.\ (4 datasets) & Source-fitted Platt/Iso/Temp (no recovery) & \textbf{Yes} & No & Fixed 10\% FPR & No \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+% =========================================================
+\section{Problem Formulation and Unified Methodology}
+\label{sec:method}
+% =========================================================
+
+Fig.~\ref{fig:arch} presents the closed-loop shift-aware embedded BMS architecture. At each completed discharge cycle $t$, onboard sensor drivers compute a compact feature vector $x_t$ that enters two parallel pathways: (i) the real-time inference path, where a flat-array C tree engine evaluates monotonic multi-horizon failure probabilities through a Tier-1 recalibration lookup table before feeding a threshold-gated dispatch controller, and (ii) the label-free shift monitoring path, which computes rolling-window normalized Wasserstein-1 feature drift against the training reference distribution and governs transitions across three operational adaptation zones. Table~\ref{tab:notation} summarizes the primary mathematical notation used throughout this article.
+
+\begin{figure*}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig1_architecture.pdf}
+  \caption{Closed-loop shift-aware embedded BMS architecture. Standard BMS telemetry feeds a monotonic flat-array C tree engine ($<1$\,ms in ESP32-S3 SRAM) and a Tier-1 calibrator lookup table (0.25\,KiB). A label-free rolling Wasserstein-1 monitor triggers either Tier-1 recalibration (32--48 cycles), Tier-2 topology-frozen leaf-weight refitting (6.98\,KiB), or deterministic $0.80 - \text{SOH}$ champion--challenger fallback without reflashing base firmware.}
+  \label{fig:arch}
+\end{figure*}
+
+\begin{table}[!htbp]
+\centering
+\caption{Summary of Mathematical Notation}
+\label{tab:notation}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\columnwidth}{l Y}
+\toprule
+\textbf{Symbol} & \textbf{Definition} \\
+\midrule
+$x_t \in \mathbb{R}^d$ & Per-cycle BMS feature vector at discharge cycle $t$ \\
+$t_{\text{fail}}$ & First cycle satisfying the composite failure endpoint \\
+$H \in \{10,20,30,50\}$ & Pre-failure prediction horizon (cycles) \\
+$h_\ell(t)$ & Discrete-time conditional hazard at offset $\ell \in \{1,\dots,H\}$ \\
+$R(t, H)$ & Monotonic cumulative failure probability within $H$ cycles \\
+$\text{ECE}, \text{MCE}$ & Expected and maximum calibration error ($B=10$ bins) \\
+$n^*(\epsilon)$ & Minimum labeled cycles achieving $\hat{P}(\text{ECE}(N)\le \epsilon) \ge 0.90$ \\
+$C_u, C_r, \tau$ & Unsafe-commitment cost, refusal cost, dispatch threshold \\
+$W_1(\mathcal{D}_{\text{ref}}, \mathcal{D}_{\text{field}})$ & Normalized feature-level Wasserstein-1 shift distance \\
+$Z \in \{0,1\}^{N \times L}$ & Sparse leaf-incidence matrix across $L$ frozen tree leaves \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Composite Failure Endpoint and Feature-Coupling Analysis}
+In operational storage assets, service-breaking failure manifests as a loss of usable voltage or capacity margin rather than a single catastrophic open-circuit event. We encode this margin as a composite end-of-life endpoint. Let $\bar{V}_{\text{base}}$ denote the mean minimum discharge voltage over a cell's first ten cycles. A cell reaches failure at cycle $t_{\text{fail}}$ when either its minimum discharge voltage sags to or below 94\% of its early-cycle baseline or its normalized state of health reaches 80\%:
+\begin{equation}
+  y_t = \mathbb{I}\!\left(V_{\min,t} \le 0.94\,\bar{V}_{\text{base}} \;\lor\; \text{SOH}_t \le 0.80\right),
+  \label{eq:endpoint}
+\end{equation}
+where $\mathbb{I}(\cdot)$ is the indicator function and $t_{\text{fail}} = \min\{t : y_t = 1\}$. For horizon $H \in \{10, 20, 30, 50\}$ cycles, the binary pre-failure target is $y_t^H = \mathbb{I}(t + H \ge t_{\text{fail}})$.
+
+Because both $V_{\min,t}$ and $\text{SOH}_t$ appear in (\ref{eq:endpoint}), keeping them inside the input vector creates a quantifiable coupling between inputs and labels. We address this rigorously in two complementary ways. In the intra-chemistry operational-shift benchmark (Section~\ref{sec:op_shift}), where all seven per-cycle features are observed under controlled perturbation, we explicitly audit sensitivity across five endpoint variants (voltage cutoffs of 92\%, 94\%, and 96\%; SOH cutoffs of 75\% and 85\%). In the cross-chemistry generalization benchmark (Section~\ref{sec:cross_chem}), we strictly remove SOH from all inputs and benchmark against the unfitted distance-to-threshold rule $0.80 - \text{SOH}_t$, ensuring that every transfer gain reflects genuine sensor-based adaptation rather than health-state leakage.
+
+\subsection{Monotonic Discrete-Time Hazard Formulation}
+A common practice in multi-horizon battery failure classification is to train an independent binary classifier $f_H(x_t)$ for each horizon $H \in \{10, 20, 30, 50\}$. Because each model is optimized independently without cross-horizon constraints, predicted cumulative probabilities frequently violate logical monotonicity, i.e., $P_{10} \le P_{20} \le P_{30} \le P_{50}$. Table~\ref{tab:mono} documents the severity of this pathology across our datasets: independent XGBoost classifiers violate monotonicity on 32.3\% of within-NASA rows, 45.2\% of within-CALCE rows, and 95.8\% of transferred Severson rows, and post-hoc Platt scaling does not eliminate these inversions (up to 92.3\% violations remaining).
+
+To enforce coherent multi-horizon probabilities natively within a single tree ensemble, we formulate an explicit discrete-time hazard model. For each at-risk cycle $t$ and discrete offset $\ell \in \{1,\dots,L\}$ with $L=50$, a single pooled classifier estimates the conditional hazard probability
+\begin{equation}
+  h_\ell(t) = P\!\left(t_{\text{fail}} = t + \ell \;\middle|\; t_{\text{fail}} \ge t + \ell,\; x_t\right),
+  \label{eq:hazard}
+\end{equation}
+taking the augmented vector $(x_t, \ell)$ as input. Cumulative failure risk within horizon $H$ is then obtained via the discrete survival product:
+\begin{equation}
+  R(t, H) = 1 - \prod_{\ell=1}^{H} \left(1 - \hat{h}_\ell(t)\right).
+  \label{eq:surv}
+\end{equation}
+Because $1 - \hat{h}_\ell(t) \in [0, 1]$ for all $\ell$, $R(t, H)$ is non-decreasing in $H$ by construction, reducing monotonicity violations to exactly 0.0\% across every within-dataset and transfer regime while remaining competitive in discrimination (achieving 0.935 versus 0.899 within-NASA AUROC at $H=20$ under the 5-fold cell-grouped protocol of \cite{siddiquee2026iccit}).
+
+\begin{table}[!htbp]
+\centering
+\caption{Cross-Horizon Monotonicity Violation Rates ($P_{10} \le P_{20} \le P_{30} \le P_{50}$) Across Within-Dataset and Transfer Regimes}
+\label{tab:mono}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{l l l r r}
+\toprule
+\textbf{Regime} & \textbf{Target} & \textbf{Model} & \textbf{Raw} & \textbf{Platt} \\
+\midrule
+Within-dataset & NASA & Fixed XGBoost & 32.3\% & 26.0\% \\
+Within-dataset & CALCE & Fixed XGBoost & 45.2\% & 5.6\% \\
+Transfer (NASA src.) & Severson & Fixed LightGBM & 58.2\% & 53.7\% \\
+Transfer (NASA src.) & Severson & Fixed Random Forest & 77.8\% & 55.7\% \\
+Transfer (NASA src.) & Severson & Fixed XGBoost & 95.8\% & 92.3\% \\
+All regimes & All targets & Survival product (\ref{eq:surv}) & 0.0\% & 0.0\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Calibration Metrics, Sample Complexity, and Dispatch Cost}
+A probabilistic hazard estimator is calibrated when, among all cycles assigned predicted probability $p$, the empirical failure fraction equals $p$. Partitioning predicted probabilities into $B=10$ equal-width bins over $[0, 1]$ (with the final bin closed on the right), we evaluate expected calibration error (ECE) and maximum calibration error (MCE):
+\begin{equation}
+  \text{ECE} = \sum_{b=1}^{B} \frac{n_b}{N} \left|\text{acc}_b - \bar{p}_b\right|, \qquad
+  \text{MCE} = \max_{b \in \{1,\dots,B\}} \left|\text{acc}_b - \bar{p}_b\right|,
+  \label{eq:ece}
+\end{equation}
+where $n_b$ is the sample count, $\text{acc}_b$ is the empirical positive rate, and $\bar{p}_b$ is the mean predicted probability in bin $b$. Because no single scalar suffices at finite sample sizes, we additionally track Brier score, AUROC, area under the precision--recall curve (AUPRC), and the logistic calibration slope $b$ (where $b=1$ is ideal, $b<1$ indicates overconfidence, and $b>1$ indicates underconfidence).
+
+Rather than reporting recalibration performance at an arbitrary fraction of a dataset, we formalize the operator's field-data requirement as an explicit sample-complexity law. For a target calibration tolerance $\epsilon > 0$, define
+\begin{equation}
+  n^*(\epsilon) = \min \left\{ N \in \mathbb{N} : \hat{P}\!\left(\text{ECE}(N) \le \epsilon\right) \ge 0.90 \right\},
+  \label{eq:nstar}
+\end{equation}
+where the empirical acceptance probability $\hat{P}$ is estimated across randomized draws of $N$ labeled field cycles, shift severities, random seeds, and physical-battery resplits on strictly untouched evaluation cycles. We evaluate $\epsilon = 0.15$ as an actionable operating tolerance and $\epsilon = 0.10$ as a stringent high-precision target.
+
+To translate calibration fidelity into economic and safety outcomes, we model a threshold-gated BMS dispatch rule. At cycle $t$, the battery is committed to duty for the next $H$ cycles if and only if $\hat{p}_t < \tau$. Refusing a healthy cell incurs an opportunity cost $C_r = 1$, whereas an unsafe commitment that ends in failure incurs a safety penalty $C_u \in \{5, 10, 20\}$. The expected cost per cycle is
+\begin{equation}
+  \mathcal{C}(\tau) = C_r \cdot P(\hat{p}_t \ge \tau) + C_u \cdot P(\hat{p}_t < \tau \land y_t^H = 1).
+  \label{eq:cost}
+\end{equation}
+For each cost ratio $C_u : C_r$, the decision threshold $\tau^*$ is chosen strictly on training out-of-fold calibrated predictions to minimize (\ref{eq:cost}) and held fixed during shifted and recalibrated evaluation.
+
+\subsection{Controlled Operational Shift and Label-Free Shift Monitoring}
+To isolate how realistic field perturbations degrade a frozen lab-trained model while keeping ground-truth degradation trajectories controlled, we apply three physically coupled transformations across four severity levels S1--S4 (Table~\ref{tab:sev}):
+\begin{enumerate}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \textit{Partial depth-of-discharge truncation:} Each cycle is truncated at a random discharge fraction $d \sim \mathcal{U}(l_s, u_s)$, scaling discharge duration proportionally ($\text{dur}'_t = d \cdot \text{dur}_t$) and preventing terminal voltage from descending to the end-of-discharge knee ($V'_{\min,t} = V_{\min,t} + 0.90(1-d)\max(\bar{V}_t - V_{\min,t}, 0)$ and $\bar{V}'_t = \bar{V}_t + 0.12(1-d)\max(\bar{V}_t - V_{\min,t}, 0)$).
+  \item \textit{Temperature sensor and ambient noise:} Zero-mean Gaussian noise $\mathcal{N}(0, \sigma_s^2)$ is added to mean cell temperature.
+  \item \textit{Irregular rest periods:} Multiplicative jitter $(1+\eta)$ with $\eta \sim \mathcal{N}(0, \rho_s^2)$ perturbs cycle duration and thermal equilibrium temperature simultaneously.
+\end{enumerate}
+
+\begin{table}[!htbp]
+\centering
+\caption{Controlled Operational Shift Severity Levels}
+\label{tab:sev}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\columnwidth}{c c c c}
+\toprule
+\textbf{Severity Level} & \textbf{DoD Range $(l_s, u_s)$} & \textbf{Temp.\ $\sigma_s$ ($^\circ$C)} & \textbf{Rest Jitter $\rho_s$} \\
+\midrule
+S1 (Mild) & 75--100\% & 0.5 & 0.01 \\
+S2 (Moderate) & 55--75\% & 1.0 & 0.02 \\
+S3 (Severe) & 35--55\% & 2.0 & 0.03 \\
+S4 (Extreme) & 15--35\% & 3.0 & 0.05 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Crucially, an embedded BMS cannot compute ECE in real time before field labels arrive. Instead, the onboard shift monitor computes the label-free normalized feature-level Wasserstein-1 distance between the incoming field buffer $\mathcal{D}_{\text{field}}$ and the training reference distribution $\mathcal{D}_{\text{ref}}$:
+\begin{equation}
+  W_1(\mathcal{D}_{\text{ref}}, \mathcal{D}_{\text{field}}) = \frac{1}{d} \sum_{j=1}^{d} \frac{W_1\!\left(\mathcal{D}_{\text{ref}}^{(j)}, \mathcal{D}_{\text{field}}^{(j)}\right)}{\sigma_{\text{ref}}^{(j)}},
+  \label{eq:wass}
+\end{equation}
+where $\sigma_{\text{ref}}^{(j)}$ is the training standard deviation of feature $j$. Because (\ref{eq:wass}) requires only unlabeled telemetry, it serves as an autonomous onboard trigger for entering the adaptation workflow.
+
+\subsection{Firmware-Native Two-Tier Adaptation and Operating Policy}
+When shift is detected, reflashing an entire model or running backpropagation on a microcontroller is impractical. We therefore structure adaptation into two firmware-native tiers that preserve the compiled flat-array C tree topology:
+
+\textit{Tier-1 (Recalibration-Only Lookup Table):} All tree split thresholds and leaf values remain frozen. Using $N$ newly labeled target cycles, a monotone calibrator (isotonic regression, quantile histogram binning, Platt scaling \cite{platt1999}, beta calibration \cite{kull2017beta}, or temperature scaling \cite{guo2017calibration}) is fit off-device or on a gateway and serialized as a compact 32-point \texttt{float32} $(x, y)$ piecewise-linear lookup table (256 bytes). Tier-1 repairs probability magnitudes whenever the base model's ranking remains intact.
+
+\textit{Tier-2 (Topology-Frozen Leaf-Weight Refitting with Voltage-Window Alignment):} When cross-chemistry shift alters terminal voltage windows (e.g., LCO's sloping 3.0--4.2\,V discharge versus LFP's flat 3.2--3.3\,V plateau) and breaks zero-shot ranking, Tier-1 cannot recover discrimination. Tier-2 first aligns each target sensor feature $j$ onto the source 5th--95th percentile operating envelope $[q_{0.05}^{\text{src},j}, q_{0.95}^{\text{src},j}]$ using unlabeled target buffer quantiles:
+\begin{equation}
+  \tilde{x}_{t,j} = q_{0.05}^{\text{src},j} + \frac{x_{t,j} - q_{0.05}^{\text{tgt},j}}{q_{0.95}^{\text{tgt},j} - q_{0.05}^{\text{tgt},j}} \left(q_{0.95}^{\text{src},j} - q_{0.05}^{\text{src},j}\right).
+  \label{eq:align}
+\end{equation}
+Next, keeping every split node in the frozen ensemble identical, each adaptation cycle $\tilde{x}_i$ maps to a sparse binary leaf-incidence vector $z_i \in \{0,1\}^L$ across the $L$ visited leaves. We estimate $L_2$-regularized leaf log-odds weights $w$ via logistic regression ($\lambda = 2.0$) on $\{(z_i, y_i)\}_{i=1}^N$ and blend the updated log-odds with the source prior $f_0(\tilde{x})$ using sample-adaptive shrinkage $\alpha(N) = \min(0.85, N/(N+16))$:
+\begin{equation}
+  \hat{p}_{\text{T2}}(x) = \sigma\!\left(\alpha(N)\,w^\top z(\tilde{x}) + (1 - \alpha(N))\,\text{logit}(f_0(\tilde{x}))\right),
+  \label{eq:tier2}
+\end{equation}
+where $\sigma(\cdot)$ is the logistic sigmoid. Because tree topology never changes, deploying Tier-2 over-the-air requires transmitting only the updated \texttt{float32} leaf array plus eight normalization scalars.
+
+\begin{table}[!htbp]
+\centering
+\caption{Closed-Loop Three-Zone Embedded BMS Operating Policy}
+\label{tab:algo}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabularx}{\columnwidth}{l l Y c c}
+\toprule
+\textbf{Zone} & \textbf{Drift Trigger} & \textbf{On-Device / OTA Action} & \textbf{Labels $N$} & \textbf{OTA Size} \\
+\midrule
+Zone 1 (Hold) & $W_t < \delta_1$ & Run frozen model + shipped LUT; commit iff $\hat{p}_t < \tau^*$ & 0 & 0\,KiB \\
+Zone 2 (Calib.\ Drift) & $\delta_1 \le W_t < \delta_2$ & Fit Tier-1 isotonic LUT (verify ECE \& MCE); push compact LUT & 32--48 & 0.25\,KiB \\
+Zone 3 (Chem.\ Shift) & $W_t \ge \delta_2$ & Engage $0.80 - \text{SOH}_t$ fallback; apply (\ref{eq:align})--(\ref{eq:tier2}) leaf refit & 32--64 & 6.98\,KiB \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:algo} formalizes the resulting closed-loop three-zone BMS operating policy, unifying label-free drift detection, Tier-1 recalibration, Tier-2 leaf-weight refitting, and deterministic champion--challenger fallback.
+
+% =========================================================
+\section{Experimental Benchmark and Hardware Testbed}
+\label{sec:protocol}
+% =========================================================
+
+\subsection{Multi-Chemistry Datasets and Data-Hygiene Controls}
+Table~\ref{tab:datasets} details all eight public battery cohorts unified in this study, totaling 246 physically distinct cells across four cathode chemistries (LCO, LFP, NMC, and NCA) and 234,597 cleaned discharge cycles.
+
+\begin{table}[!htbp]
+\centering
+\caption{Summary of the Eight Public Battery Cohorts (246 Physically Distinct Cells, Four Cathode Chemistries)}
+\label{tab:datasets}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{l c r r Y}
+\toprule
+\textbf{Cohort} & \textbf{Chemistry} & \textbf{Cells} & \textbf{Rows} & \textbf{Experimental Role} \\
+\midrule
+NASA Ames \cite{nasa2007} & LCO & 33\textsuperscript{*} & 1,028 & Operational shift \& LCO source \\
+CALCE CX2 \cite{calce2023} & LCO & 7 & 8,733 & Pooled LCO source \\
+Oxford \cite{oxford2017} & LCO-class & 5 & 320 & Same-chemistry cross-lab control \\
+Severson \cite{severson2019} & LFP & 141 & 117,729 & Primary cross-chemistry target \\
+HNEI (BA) \cite{preger2020snl} & NMC/LCO & 15 & 15,685 & Single-condition transfer target \\
+SNL NCA (BA) \cite{preger2020snl} & NCA & 18 & 11,812 & Cross-chem.\ \& condition shift \\
+SNL NMC (BA) \cite{preger2020snl} & NMC & 6 & 2,997 & Cross-chem.\ \& condition shift \\
+SNL LFP (BA) \cite{preger2020snl} & LFP & 21 & 76,293 & Censored cross-chemistry target \\
+\bottomrule
+\multicolumn{5}{p{\dimexpr\columnwidth-2\tabcolsep\relax}}{\scriptsize\textsuperscript{*}33 physically distinct batteries corresponding to 37 NASA sub-campaign IDs. BA denotes Battery Archive cohorts admitted under pre-registered quality rules.}
+\end{tabularx}
+\end{table}
+
+Three strict data-hygiene controls prevent subtle leakage that frequently inflates battery prognostic metrics. First, on NASA Ames \cite{nasa2007}, 37 cell-campaign strings map to only 33 physically distinct 18650 cells because four cells were re-cycled across sub-campaigns; grouping splits by physical battery identifier (\texttt{B0005}--\texttt{B0056}) eliminates cross-campaign leakage. Filtering removes non-discharge records, missing capacities, and cells with fewer than ten valid discharge cycles, yielding 1,028 clean cycles. Second, as established in \cite{siddiquee2026iccit}, the Oxford Kokam 740\,mAh pouch cells \cite{oxford2017} exhibit mean discharge voltages of 3.66--3.75\,V (above LFP's 3.65\,V maximum) and are therefore classified as LCO-class rather than LFP, converting NASA$\to$Oxford into a same-chemistry cross-laboratory control. Third, the four Battery Archive cohorts (HNEI NMC/LCO, SNL NCA, SNL NMC, SNL LFP) reflect 60 cells admitted from 75 downloaded cells under pre-registered cleaning criteria (monotonic cycle indices, valid initial capacity baselines, and non-degenerate voltage telemetry).
+
+Table~\ref{tab:features} explicitly discloses all seven per-cycle BMS features used in the operational-shift protocol alongside the four-feature sensor-only subset used in shortcut-free cross-chemistry transfer. Because CALCE and subsets of Battery Archive omit temperature and discharge duration, excluding those two columns during cross-dataset transfer prevents constant-zero imputation from acting as a spurious dataset identifier.
+
+\begin{table}[!htbp]
+\centering
+\caption{Per-Cycle BMS Feature Definitions and Experimental Feature Subsets}
+\label{tab:features}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\columnwidth}{l l Y c}
+\toprule
+\textbf{Symbol} & \textbf{Feature Name} & \textbf{Physical Definition} & \textbf{No-SOH Transfer} \\
+\midrule
+$t$ & \texttt{cycle} & Cumulative discharge cycle index & Included \\
+$\bar{V}_t$ & \texttt{avg\_voltage} & Mean terminal discharge voltage (V) & Included \\
+$V_{\min,t}$ & \texttt{min\_voltage} & Minimum discharge voltage (V) & Included \\
+$\bar{I}_t$ & \texttt{avg\_current} & Mean discharge current (A) & Included \\
+$\bar{T}_t$ & \texttt{avg\_temp} & Mean cell surface temperature ($^\circ$C) & Operational only \\
+$\text{dur}_t$ & \texttt{duration} & Discharge step duration (s) & Operational only \\
+$\text{SOH}_t$ & \texttt{SOH} & Normalized capacity ratio $Q_t / Q_0$ & Operational only \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Leakage-Free Training, Calibration, and Resplit Protocols}
+In the operational-shift benchmark (Section~\ref{sec:op_shift}), we generate 20 random 80/20 train/test partitions grouped strictly by physical battery ID on NASA Ames. Within every partition, an XGBoost classifier (maximum depth 3, learning rate 0.03, 200 trees, minimum child weight 5, row and column subsampling 0.8) is trained on the training batteries, and its shipped isotonic calibrator is fit exclusively on 5-fold \texttt{GroupKFold} out-of-fold predictions so that no calibrator ever observes in-sample scores. Every downstream evaluation---clean baseline, S1--S4 shift curves, seven-mechanism factorial ablation, sample-complexity sweep $N \in \{8, 16, 24, 32, 48, 64, 81\}$, failure-definition sensitivity, domain randomization (trained on clean data plus four perturbed copies generated with disjoint augmentation seeds), and multi-ratio dispatch simulation---executes on the exact same 20 physical-battery partitions. For every draw of $N$ field cycles, calibration and dispatch metrics are computed strictly on the disjoint untouched remainder of the test window, repeated across three random draws per condition.
+
+In the cross-chemistry adaptation benchmark (Section~\ref{sec:cross_chem}), the source XGBoost model (150 trees, depth 3, learning rate 0.05) is trained on pooled ALL-LCO (NASA + CALCE) using only the four common sensor features without SOH. On each unseen target cohort (Severson LFP, SNL NCA, SNL NMC, and HNEI NMC/LCO), five cell-disjoint splits allocate 30\% of cells as the adaptation pool and 70\% as strictly untouched evaluation cells. Across label budgets $N \in \{0, 16, 32, 64, 128\}$, we compare the frozen source model, Tier-1 isotonic recalibration, Tier-2 topology-frozen leaf-weight refitting with voltage-window alignment, and full XGBoost retraining from scratch on the same $N$ target cycles.
+
+\subsection{ESP32-S3 Embedded BMS Hardware Testbed}
+The deployment stack targets a dual-core 240\,MHz ESP32-S3 microcontroller equipped with 8\,MB octal PSRAM and 16\,MB flash memory (approximate bill-of-materials cost \$12). Both a production ESP-IDF C firmware (\texttt{esp32\_firmware/}) and a single-sketch Arduino web-dashboard variant (\texttt{arduino\_firmware/}) execute the same hand-written C tree walker (\texttt{tree\_engine.c}). Terminal voltage is acquired through a 3:1 resistor divider on \texttt{GPIO1}, discharge current via an \texttt{INA219} I2C sensor (\texttt{GPIO8/9}), cell surface temperature via a \texttt{DS18B20} sensor driven by the ESP32 hardware remote-control (RMT) peripheral on \texttt{GPIO10} to prevent FreeRTOS preemption jitter on OneWire timing, and cycle duration via a \texttt{DS3231} real-time clock.
+
+Trained ensembles are exported into a single flat binary (\texttt{trees.bin}, 372,378 bytes) composed of packed 14-byte \texttt{treenode\_t} structures (\texttt{int16\_t feature\_idx}, \texttt{float threshold}, \texttt{int16\_t left\_child}, \texttt{int16\_t right\_child}, \texttt{float leaf\_value}). Storing integer child offsets rather than pointers eliminates pointer chasing and dynamic memory allocation, while explicit per-model \texttt{comparison\_type} flags (strict $<$ for XGBoost versus $\le$ for LightGBM and Random Forest) and \texttt{init\_score} metadata ensure exact mathematical parity with Python.
+
+% =========================================================
+\section{Operational Distribution Shift and Recalibration Sample Complexity}
+\label{sec:op_shift}
+% =========================================================
+
+\subsection{Clean Baseline Performance Across Horizons}
+Table~\ref{tab:clean_base} summarizes the clean held-out baseline across all 20 physical-battery resplits. Label prevalence increases with prediction horizon from 0.398 at $H=10$ to 0.556 at $H=50$, and ranking quality improves monotonically from 0.722 to 0.848 AUROC (0.642 to 0.868 AUPRC). Despite strong discrimination, clean expected calibration error is already nontrivial (0.242--0.252) because battery-level test windows are finite and cell-composition differences shift per-split base rates substantially. Consequently, all shift and recovery claims below are evaluated relative to each partition's paired clean baseline.
+
+\begin{table}[!htbp]
+\centering
+\caption{Clean Baseline Across 20 Physical-Battery Resplits (XGBoost + 5-Fold GroupKFold OOF Isotonic)}
+\label{tab:clean_base}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\columnwidth}{l c c c c c c}
+\toprule
+\textbf{Horizon} & \textbf{Prev.} & \textbf{ECE} & \textbf{AUROC} & \textbf{AUPRC} & \textbf{Brier} & \textbf{Slope\textsuperscript{*}} \\
+\midrule
+$H=10$ & 0.398 & 0.249 & 0.722 & 0.642 & 0.233 & 1.27 \\
+$H=20$ & 0.481 & 0.252 & 0.752 & 0.730 & 0.235 & 0.98 \\
+$H=30$ & 0.514 & 0.248 & 0.789 & 0.792 & 0.228 & 1.22 \\
+$H=50$ & 0.556 & 0.242 & 0.848 & 0.868 & 0.208 & 0.85 \\
+\bottomrule
+\multicolumn{7}{p{\dimexpr\columnwidth-2\tabcolsep\relax}}{\scriptsize\textsuperscript{*}Median logistic calibration slope across 20 resplits (1.00 denotes ideal calibration).}
+\end{tabularx}
+\end{table}
+
+\subsection{Calibration Collapse vs.\ Stable Discrimination and Mechanism Attribution}
+Fig.~\ref{fig:shift_fac}(a) and (b) trace ECE and AUROC starting from the clean operating point (Clean) through severities S1 to S4 across all four horizons. Under the full three-mechanism shift at $H=20$, AUROC remains steady at mild shift (0.752 clean versus 0.757 at S1) before declining gradually under extreme discharge truncation (0.667 at S2, 0.647 at S3, and 0.609 at S4), whereas mean ECE stays persistently elevated across every severity level (0.249--0.270) until target-domain recalibration is applied. Even when ranking remains usable at mild-to-moderate shift, probability calibration is already outside decision-grade tolerance.
+
+To isolate which physical perturbation drives this degradation, Fig.~\ref{fig:shift_fac}(c) reports the harmonized 20-resplit seven-mechanism factorial ablation at $H=20$ and severity S4. Partial depth-of-discharge truncation alone produces a mean calibration degradation of $\Delta\text{ECE} = +0.0279$ relative to the paired clean baseline, and every combination containing partial discharge (DoD+Temp $+0.0193$, DoD+Rest $+0.0216$, All $+0.0180$) reproduces this degradation. By contrast, temperature noise alone ($-0.0038$), rest irregularity alone ($-0.0024$), and their combination (Temp+Rest $-0.0079$) induce no positive calibration breakdown. Physically, truncating discharge prevents cells from reaching the steep end-of-discharge voltage knee, shifting $V_{\min,t}$ upward outside the region absorbed by the frozen laboratory calibrator.
+
+\begin{figure*}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig2_shift_factorial.pdf}
+  \caption{Operational shift degradation and mechanism attribution across 20 physical-battery resplits. (a) Mean ECE with interquartile bands degrades immediately from the clean operating point; (b) AUROC remains stable across severities S1--S4; (c) Seven-mechanism factorial ablation at $H=20$, S4 isolates partial discharge (DoD) as the dominant driver of calibration error.}
+  \label{fig:shift_fac}
+\end{figure*}
+
+\subsection{Field-Label Sample Complexity and Calibrator Interaction}
+Fig.~\ref{fig:acc_cal}(a) and Table~\ref{tab:nstar} present the empirical acceptance curves $\hat{P}(\text{ECE}(N) \le \epsilon)$ and sample-complexity requirements $n^*(\epsilon)$ for isotonic recalibration across all 20 resplits. At operating tolerance $\epsilon = 0.15$, pooled acceptance crosses the 0.90 threshold at $n^* = 32$ labeled cycles for $H=20$ and $H=50$, and at $n^* = 48$ cycles for $H=10$ and $H=30$. Across individual battery partitions, 19 of 20 resplits reach the 0.90 criterion within the 81-cycle sweep, with per-split medians of 32--48 cycles and interquartile ranges starting at 20--32 cycles. At the stricter tolerance $\epsilon = 0.10$, however, the pooled requirement exceeds 81 cycles ($>81$) across every horizon, with only 7--8 of 20 resplits achieving acceptance. This sharply delineates the practical operating envelope of post-hoc recalibration: roughly 32 to 48 labeled field cycles suffice for decision-grade calibration ($\epsilon=0.15$), whereas sub-0.10 error requires substantially larger target windows or representation adaptation.
+
+\begin{table}[!htbp]
+\centering
+\caption{Field-Label Sample Complexity $n^*(\epsilon)$ Across 20 Physical-Battery Resplits (Isotonic Recalibration)}
+\label{tab:nstar}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{l c c c c c c}
+\toprule
+\textbf{Horizon} & \textbf{Pool (.15)} & \textbf{Med.} & \textbf{IQR} & \textbf{Reach (.15)} & \textbf{Pool (.10)} & \textbf{Reach (.10)} \\
+\midrule
+$H=10$ & 48 & 48 & 24--48 & 19/20 & $>81$ & 7/20 \\
+$H=20$ & 32 & 32 & 32--48 & 19/20 & $>81$ & 7/20 \\
+$H=30$ & 48 & 48 & 32--48 & 19/20 & $>81$ & 8/20 \\
+$H=50$ & 32 & 32 & 20--32 & 19/20 & $>81$ & 7/20 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Calibrator selection interacts strongly with label budget $N$, as shown in Fig.~\ref{fig:acc_cal}(b) for $H=20$. Even at the smallest budget ($N=8$), nonparametric isotonic regression (mean ECE 0.157) and quantile histogram binning (0.160) already outperform parametric beta calibration (0.174), Platt scaling (0.177), and single-parameter temperature scaling (0.188), because one scalar temperature lacks the flexibility to undo nonlinear partial-discharge distortion. As more field labels arrive, isotonic regression widens its lead, reaching ECE 0.114 at $N=16$, 0.094 at $N=24$, 0.084 at $N=32$ (versus 0.101 for histogram binning, 0.118 for both Platt and beta calibration, and 0.167 for temperature scaling), and 0.064 at $N=64$.
+
+\begin{figure*}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig3_acceptance_calibrators.pdf}
+  \caption{Sample-complexity acceptance curves and calibrator efficiency across 20 resplits. (a) Isotonic acceptance reaches 0.90 probability for $\epsilon=0.15$ within 32--48 labeled cycles across all horizons, whereas $\epsilon=0.10$ exceeds 81 cycles; (b) Isotonic regression and histogram binning lead across all budgets, with isotonic reaching 0.084 ECE at $N=32$.}
+  \label{fig:acc_cal}
+\end{figure*}
+
+To verify that this sample-complexity conclusion is not an artifact of the composite failure cutoffs in (\ref{eq:endpoint}), we re-evaluated $n^*(0.15)$ at $H=20$ across all 20 resplits under five endpoint variants: voltage sag cutoffs of 92\%, 94\% (base), and 96\%, and SOH cutoffs of 75\% and 85\%. Across all five definitions, the pooled requirement remains invariant at $n^*(0.15) = 32$ cycles. Regarding tail behavior, mean MCE at $N=32$ drops by more than half across every horizon (from 0.544 to 0.279 at $H=10$, 0.532 to 0.257 at $H=20$, 0.515 to 0.288 at $H=30$, and 0.576 to 0.227 at $H=50$); however, isotonic step functions still worsen the single worst-case sparse bin in 13.7\% to 20.0\% of individual draws. Verifying both ECE and MCE on the calibration buffer before deploying an OTA lookup table is therefore an explicit safety gate in Table~\ref{tab:algo}.
+
+\subsection{Domain Randomization vs.\ Target-Domain Recalibration}
+A natural alternative to post-hoc recalibration is domain randomization: augmenting the training set with synthetic perturbations spanning S1--S4 and retraining the base classifier. Table~\ref{tab:dr_comp} reports the fully paired six-arm comparison across all 20 physical-battery resplits using strictly disjoint augmentation and evaluation seeds. Without target-domain field labels, neither the frozen model with its shipped OOF calibrator (ECE 0.239--0.268) nor the domain-randomized model with its own OOF calibrator (ECE 0.232--0.249) satisfies the $\epsilon = 0.15$ tolerance. Once both models receive the exact same 32 labeled field cycles, shifted ECE drops to 0.072--0.087 for the frozen model and 0.070--0.078 for the domain-randomized model. Thus, target-domain field labels deliver more than 90\% of the total calibration recovery, leaving domain-randomized retraining with at most a 0.002--0.009 ECE margin despite multiplying training cost and requiring a full model replacement.
+
+\begin{table}[!htbp]
+\centering
+\caption{Paired Domain Randomization (DR) vs.\ Frozen Model Recalibration Across 20 Resplits (Mean Shifted ECE)}
+\label{tab:dr_comp}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabularx}{\columnwidth}{Y c c c c c c}
+\toprule
+\textbf{Horizon} & \textbf{Frozen Raw} & \textbf{Frozen OOF} & \textbf{DR Raw} & \textbf{DR OOF} & \textbf{DR +32} & \textbf{Frozen +32} \\
+\midrule
+$H=10$ & 0.263 & 0.239 & 0.317 & 0.249 & 0.078 & 0.087 \\
+$H=20$ & 0.302 & 0.265 & 0.358 & 0.238 & 0.077 & 0.084 \\
+$H=30$ & 0.283 & 0.244 & 0.347 & 0.232 & 0.076 & 0.083 \\
+$H=50$ & 0.274 & 0.268 & 0.308 & 0.244 & 0.070 & 0.072 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Asymmetric Dispatch Value and Calibration-Recovery Phase Map}
+Table~\ref{tab:dispatch} translates probability recalibration into expected operational dispatch cost at $H=20$ and severity S4 across three safety-cost ratios (5:1, 10:1, and 20:1). Under the high-consequence 20:1 penalty representative of grid-scale thermal-safety commitments, operational shift increases the unsafe-commitment rate by 50\% (from 0.010 to 0.015) and raises expected cost from 1.181 to 1.276 per cycle. Refitting a Tier-1 isotonic calibrator on 32 field cycles reduces unsafe commitments to 0.007 and lowers expected cost to 1.093---below even the clean operating point (1.181). Consistent reductions appear at 10:1 (1.164 clean and 1.134 shifted reduced to 1.029) and 5:1 (1.158 clean reduced to 0.989). The clean-baseline undershoot is instructive rather than anomalous: because the shipped laboratory calibrator is slightly conservative on unseen battery splits, recalibrating even clean target cycles reduces cost further (0.921 to 1.044 across cost ratios).
+
+\begin{table}[!htbp]
+\centering
+\caption{Asymmetric Dispatch-Cost Simulation at $H=20$, Severity S4 Across 20 Resplits (Expected Cost / Unsafe Rate)}
+\label{tab:dispatch}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{c c c c c}
+\toprule
+\textbf{Cost Ratio} & \textbf{Clean} & \textbf{Shifted (S4)} & \textbf{Recal ($N=32$)} & \textbf{Clean + Recal} \\
+\midrule
+5:1 & 1.158 (0.050) & 1.052 (0.022) & 0.989 (0.011) & 0.921 \\
+10:1 & 1.164 (0.019) & 1.134 (0.017) & 1.029 (0.007) & 0.979 \\
+20:1 & 1.181 (0.010) & 1.276 (0.015) & 1.093 (0.007) & 1.044 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Fig.~\ref{fig:phase} condenses the operational-shift findings into a calibration-recovery phase map at $H=20$. The horizontal axis measures the label-free normalized Wasserstein-1 distance across severities S1--S4, while the vertical axis indexes field label budget $N$. Across the entire tested shift range, crossing $N = 32$ (dashed boundary) transitions the BMS into the $\ge 0.90$ Tier-1 acceptance region, directly linking onboard drift telemetry to a quantitative field-labeling trigger.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig4_phase_map.pdf}
+  \caption{Calibration-recovery operating phase map at $H=20$ ($\epsilon=0.15$). The horizontal axis is the label-free normalized Wasserstein-1 feature shift across severities S1--S4; crossing the dashed $n^*=32$ boundary enters the $\ge 0.90$ Tier-1 acceptance region.}
+  \label{fig:phase}
+\end{figure}
+
+% =========================================================
+\section{Cross-Chemistry and Cross-Condition Generalization}
+\label{sec:cross_chem}
+% =========================================================
+
+Whereas operational shift within a single LCO chemistry preserves discrimination and permits Tier-1 recalibration, transferring a failure-risk model across laboratories, cycling conditions, and cathode chemistries introduces structural representation shifts.
+
+\subsection{Battery Archive Replication and Leave-Condition-Out Audit}
+Table~\ref{tab:ba_transfer} reports zero-shot cross-chemistry transfer from pooled ALL-LCO (NASA + CALCE) to the four newly integrated Battery Archive cohorts at $H=20$, with cell-level bootstrap 95\% confidence intervals. These results strongly corroborate the SOH-shortcut phenomenon identified in \cite{siddiquee2026iccit}. When SOH is retained as an input feature, transfer to SNL LFP appears near-perfect (0.998 AUROC for XGBoost, 0.999 for LightGBM and Random Forest). Removing SOH collapses XGBoost to chance (0.496, $\Delta\text{AUC}=+0.502$) and LightGBM below chance (0.359, $\Delta\text{AUC}=+0.640$). Only the stereotyped single-condition HNEI NMC/LCO cohort maintains high no-SOH transfer (0.989), whereas heterogeneous multi-condition cohorts (SNL NMC at 0.709 and SNL LFP at 0.496) degrade substantially.
+
+\begin{table}[!htbp]
+\centering
+\caption{Zero-Shot ALL-LCO Transfer to Battery Archive Cohorts at $H=20$ (Pooled AUROC [95\% Cell-Bootstrap CI])}
+\label{tab:ba_transfer}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabularx}{\columnwidth}{Y l c c r}
+\toprule
+\textbf{Target Cohort} & \textbf{Model} & \textbf{With SOH} & \textbf{No SOH} & \textbf{$\Delta$AUC} \\
+\midrule
+HNEI NMC/LCO & XGBoost & 0.993 [0.98,1.00] & 0.989 [0.98,1.00] & $+0.004$ \\
+SNL NCA & XGBoost & 0.972 [0.96,0.99] & 0.878 [0.82,0.93] & $+0.094$ \\
+SNL NMC & XGBoost & 0.772 [0.68,0.98] & 0.709 [0.61,0.95] & $+0.063$ \\
+SNL LFP & XGBoost & 0.998 [1.00,1.00] & 0.496 [0.46,0.53] & $+0.502$ \\
+SNL LFP & LightGBM & 0.999 [1.00,1.00] & 0.359 [0.28,0.44] & $+0.640$ \\
+SNL LFP & Random Forest & 0.999 [1.00,1.00] & 0.666 [0.57,0.77] & $+0.332$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:condshift} isolates within-chemistry operating-condition shifts on SNL NCA and SNL NMC using leave-condition-out cross-validation across temperatures (15, 25, and 35\,$^\circ$C) and discharge C-rates (0.5C, 1C, and 2C). Even when cathode chemistry and laboratory instrumentation are held strictly constant, removing SOH exposes sensitivity to unseen cycling regimes: on SNL NCA, no-SOH AUROC drops from 0.928 (cell-disjoint mixed conditions) to 0.888 under unseen temperatures and 0.820 under unseen C-rates; on SNL NMC, unseen temperature shift lowers no-SOH AUROC to 0.569.
+
+\begin{table}[!htbp]
+\centering
+\caption{Within-Cohort Leave-Condition-Out Evaluation on SNL Cohorts at $H=20$ (XGBoost AUROC)}
+\label{tab:condshift}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\columnwidth}{l l c c c c}
+\toprule
+\textbf{Cohort} & \textbf{Held-Out Axis} & \textbf{w/ SOH} & \textbf{In-Dist.} & \textbf{no SOH} & \textbf{In-Dist.} \\
+\midrule
+SNL NCA & Temp.\ $\times$ C-rate & 0.989 & 0.985 & 0.894 & 0.928 \\
+SNL NCA & Temperature & 0.989 & 0.985 & 0.888 & 0.928 \\
+SNL NCA & C-rate & 0.961 & 0.985 & 0.820 & 0.928 \\
+SNL NMC & Temp.\ $\times$ C-rate & 0.847 & --- & 0.666 & --- \\
+SNL NMC & Temperature & 0.787 & --- & 0.569 & --- \\
+SNL NMC & C-rate & 0.847 & --- & 0.666 & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Tier-1 LUT vs.\ Tier-2 Leaf-Weight Refitting vs.\ Full Retraining}
+To resolve the Zone-3 regime where zero-shot cross-chemistry ranking degrades, Fig.~\ref{fig:cross_chem} and Table~\ref{tab:tier_comp} benchmark frozen transfer ($N=0$), Tier-1 isotonic recalibration (0.25\,KiB), Tier-2 topology-frozen leaf-weight refitting with voltage-window alignment (6.98\,KiB), and full XGBoost retraining from scratch (45.92\,KiB) across four unseen target cohorts using strictly shortcut-free sensor features (no SOH).
+
+\begin{figure*}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig5_cross_chem_adaptation.pdf}
+  \caption{Shortcut-free (No-SOH) cross-chemistry transfer from pooled ALL-LCO to four unseen cohorts at $H=20$. On Severson LFP and SNL NMC where zero-shot ranking breaks down, Tier-2 topology-frozen leaf-weight refitting with voltage-window alignment (6.98\,KiB) outperforms both Tier-1 recalibration (0.25\,KiB) and full target retraining (45.92\,KiB). On SNL NCA where ranking survives (0.858), Tier-1 recalibration alone suffices.}
+  \label{fig:cross_chem}
+\end{figure*}
+
+\begin{table*}[!htbp]
+\centering
+\caption{Shortcut-Free (No-SOH) Cross-Chemistry Adaptation Benchmark at $H=20$ (AUROC / ECE / 10:1 Dispatch Cost)}
+\label{tab:tier_comp}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{l c c c c c}
+\toprule
+\textbf{Target Cohort} & \textbf{Frozen ($N=0$)} & \textbf{Tier-1 LUT ($N=32$)} & \textbf{Tier-2 Leaf ($N=32$)} & \textbf{Tier-2 Leaf ($N=64$)} & \textbf{Full Retrain ($N=64$)} \\
+\midrule
+Severson (LFP, 141 cells) & 0.682 / 0.666 / 0.862 & 0.676 / 0.026 / 0.332 & 0.800 / 0.146 / 0.695 & 0.798 / 0.020 / 0.204 & 0.500 / 0.010 / 0.262 \\
+SNL NCA (18 cells) & 0.858 / 0.204 / 0.874 & 0.855 / 0.096 / 0.712 & 0.788 / 0.217 / 0.824 & 0.800 / 0.151 / 0.813 & 0.916 / 0.149 / 0.964 \\
+SNL NMC (6 cells) & 0.631 / 0.322 / 0.950 & 0.617 / 0.335 / 1.206 & 0.692 / 0.225 / 0.980 & 0.710 / 0.225 / 0.992 & 0.698 / 0.165 / 1.000 \\
+HNEI NMC/LCO (15 cells) & 0.973 / 0.171 / 1.000 & 0.972 / 0.034 / 0.899 & 0.972 / 0.058 / 0.873 & 0.980 / 0.039 / 0.814 & 0.893 / 0.154 / 1.000 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+Two electrochemically grounded regimes emerge cleanly from Table~\ref{tab:tier_comp}. First, under severe cathode chemistry shift from sloping-voltage LCO to flat-plateau LFP (141 Severson cells), the frozen source model exhibits catastrophic miscalibration (ECE 0.666) and weak ranking (AUROC 0.682) because LFP terminal voltages sit systematically below LCO split thresholds. Tier-1 isotonic recalibration repairs probability magnitude (ECE 0.026) and lowers dispatch cost (0.862 to 0.332), but because it is monotone it leaves AUROC stagnant at 0.676. By mapping LFP voltage percentiles onto the source envelope and re-estimating only the frozen leaf log-odds via (\ref{eq:tier2}), Tier-2 elevates AUROC by $+0.118$ to 0.800 at $N=32$ and reaches 0.798 AUROC, 0.020 ECE, and 0.204 dispatch cost at $N=64$. Notably, full XGBoost retraining from scratch collapses to 0.500 AUROC at both $N=32$ and $N=64$: because pre-failure positive cycles are sparse in long-lived LFP cells, learning new tree splits from scratch overfits to majority-class negatives, whereas preserving the source tree topology acts as a strong structural regularizer. A consistent gain appears on SNL NMC, where Tier-2 improves AUROC from 0.631 to 0.710 and cuts ECE from 0.322 to 0.225 at $N=64$, outperforming both Tier-1 (0.617 AUROC) and full retraining (0.698 AUROC).
+
+Second, when the target chemistry shares similar layered-oxide voltage geometry and retains strong zero-shot ranking---as on SNL NCA (frozen AUROC 0.858) and HNEI NMC/LCO (frozen AUROC 0.973)---Tier-1 recalibration alone is highly effective. On SNL NCA, Tier-1 at $N=32$ cuts ECE from 0.204 to 0.096 and achieves the lowest dispatch cost (0.712) using only 0.25\,KiB of OTA payload, outperforming Tier-2 (0.813 cost) and full retraining (0.964 cost). On HNEI NMC/LCO, Tier-1 lowers ECE from 0.171 to 0.034 at $N=32$, while Tier-2 at $N=64$ pushes AUROC to 0.980 and achieves the lowest dispatch cost (0.814). Together, these four cohorts validate the three-zone operating policy in Table~\ref{tab:algo}: Tier-1 suffices whenever ranking survives, whereas Tier-2 leaf-weight refitting rescues ranking and calibration under severe chemistry shift at a fraction of the label and bandwidth cost of full retraining.
+
+% =========================================================
+\section{Embedded ESP32-S3 Implementation and Pareto Analysis}
+\label{sec:embedded}
+% =========================================================
+
+\subsection{Binary Memory Layout, Parity, and Latency}
+Table~\ref{tab:hw_bench} summarizes the exact serialized footprint, node and leaf counts, numerical fidelity, and inference latency of the deployed C tree engine parsed directly from \texttt{trees.bin}. Packing all three 300-tree ensembles (XGBoost, LightGBM, and Random Forest; 26,336 total nodes) occupies 372,378 bytes (363.65\,KiB), consuming less than 5\% of the ESP32-S3's 8\,MB octal PSRAM. The primary XGBoost hazard engine occupies only 47,022 bytes (45.92\,KiB; 3,272 nodes, 1,786 leaves), fitting comfortably inside internal SRAM. Across all 1,028 NASA verification cycles, the compiled C walker reproduces Python \texttt{predict\_proba()} outputs with zero classification mismatches and maximum absolute probability discrepancy $\le 1.1\times 10^{-6}$.
+
+\begin{table}[!htbp]
+\centering
+\caption{Exact \texttt{trees.bin} Memory Footprint, OTA Patch Size, and Inference Latency Characterization}
+\label{tab:hw_bench}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\columnwidth}{Y r r r c c}
+\toprule
+\textbf{Model / Patch} & \textbf{Bytes} & \textbf{Nodes} & \textbf{Leaves} & \textbf{PC (-O2)} & \textbf{ESP32-S3} \\
+\midrule
+Full \texttt{trees.bin} & 372,378 & 26,336 & 13,618 & --- & $<5\%$ PSRAM \\
+XGBoost (300) & 47,022 & 3,272 & 1,786 & 7.6\,$\mu$s & $\sim$200\,$\mu$s\textsuperscript{*} \\
+LightGBM (300) & 99,214 & 7,000 & 3,650 & 5.1\,$\mu$s & $\sim$150\,$\mu$s\textsuperscript{*} \\
+Random Forest (300) & 226,114 & 16,064 & 8,182 & 8.1\,$\mu$s & $\sim$250\,$\mu$s\textsuperscript{*} \\
+\midrule
+Tier-2 Leaf (XGB) & 7,144 & --- & 1,786 & \multicolumn{2}{c}{84.8\% smaller vs.\ XGB} \\
+Tier-1 LUT (32-pt) & 256 & --- & --- & \multicolumn{2}{c}{99.5\% smaller vs.\ XGB} \\
+\bottomrule
+\multicolumn{6}{p{\dimexpr\columnwidth-2\tabcolsep\relax}}{\scriptsize\textsuperscript{*}Projected 240\,MHz PSRAM latency ($\approx 15\times$ PC gcc \texttt{-O2}); single SRAM-resident model executes in $<1$\,ms ($\ge 100\times$ margin under a 100\,ms BMS cycle budget).}
+\end{tabularx}
+\end{table}
+
+On x86 compiled with \texttt{gcc -O2}, single-cycle inference completes in 7.6\,$\mu$s for XGBoost, 5.1\,$\mu$s for LightGBM, and 8.1\,$\mu$s for Random Forest. Accounting for 240\,MHz ESP32-S3 PSRAM fetch latency ($\approx 15\times$ x86 L2-cache execution), projected per-cycle inference is approximately 200\,$\mu$s for XGBoost (and strictly under 1\,ms when resident in internal SRAM), leaving more than a $100\times$ timing margin beneath a 100\,ms BMS control-loop budget.
+
+\subsection{OTA Update Payloads and SRAM--Calibration Pareto Frontier}
+A major practical advantage of the proposed two-tier architecture is OTA bandwidth economy (Fig.~\ref{fig:pareto}b). Replacing the full three-model binary requires 363.65\,KiB, and swapping a single XGBoost model requires 45.92\,KiB. By freezing tree topology, a Tier-2 leaf-weight update transmits only $4 \times 1{,}786 = 7{,}144$ bytes (6.98\,KiB)---an 84.8\% payload reduction relative to replacing XGBoost and a 98.1\% reduction relative to \texttt{trees.bin}. A Tier-1 32-point recalibration lookup table requires just 256 bytes (0.25\,KiB, a 99.5\% reduction), easily delivered over narrowband IoT or local Wi-Fi REST endpoints without interrupting BMS protection tasks.
+
+\begin{figure*}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{fig6_embedded_pareto.pdf}
+  \caption{Embedded ESP32-S3 resource and OTA characterization. (a) SRAM binary footprint versus recalibrated ECE under S4 shift ($N=32$) across tree depths 2--4 and 25--300 trees reveals a shallow depth-2, 100-tree Pareto sweet spot (9.39\,KiB, ECE 0.092) that outperforms deeper 47.4\,KiB ensembles; (b) Exact byte-level OTA update payload comparison on a logarithmic scale.}
+  \label{fig:pareto}
+\end{figure*}
+
+To guide hardware-constrained model sizing, Table~\ref{tab:pareto} and Fig.~\ref{fig:pareto}(a) present the complete 15-configuration compression sweep across maximum tree depths $\{2, 3, 4\}$ and ensemble sizes $\{25, 50, 100, 200, 300\}$ evaluated under S4 shift with $N=32$ isotonic recalibration ($H=20$, 10 physical-battery resplits). Exact binary sizes are computed directly from the 14-byte \texttt{treenode\_t} struct ($14 + 4n_{\text{trees}} + 14n_{\text{nodes}}$ bytes). A striking regularity emerges: shallower depth-2 ensembles dominate deeper depth-4 models on both memory footprint and shifted calibration reliability. Specifically, a depth-2, 100-tree model occupies just 9.39\,KiB of SRAM (with a 1.48\,KiB Tier-2 leaf patch) yet achieves lower recalibrated ECE (0.092), higher shifted AUROC (0.685), and lower 10:1 dispatch cost (0.964) than a depth-4, 300-tree ensemble requiring 47.38\,KiB (ECE 0.121, AUROC 0.671, cost 1.002). Shallower trees limit high-order feature interactions that overfit to laboratory discharge knees, simultaneously shrinking SRAM utilization by $5\times$ and improving robustness under partial-discharge shift.
+
+\begin{table}[!htbp]
+\centering
+\caption{Embedded XGBoost Compression Pareto Sweep Under S4 Shift ($H=20$, $N=32$ Isotonic Recalibration)}
+\label{tab:pareto}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabularx}{\columnwidth}{c r r r r c c c}
+\toprule
+\textbf{Depth} & \textbf{Trees} & \textbf{Nodes} & \textbf{Bin.\ (KiB)} & \textbf{Leaf (KiB)} & \textbf{AUROC} & \textbf{ECE} & \textbf{Cost} \\
+\midrule
+2 & 25 & 167.8 & 2.41 & 0.38 & 0.662 & 0.095 & 0.967 \\
+2 & 50 & 335.0 & 4.79 & 0.75 & 0.655 & 0.101 & 0.970 \\
+2 & 100 & 657.4 & 9.39 & 1.48 & 0.685 & 0.092 & 0.964 \\
+2 & 200 & 1,274.8 & 18.22 & 2.88 & 0.699 & 0.095 & 0.976 \\
+2 & 300 & 1,894.0 & 27.08 & 4.29 & 0.731 & 0.099 & 0.989 \\
+\midrule
+3 & 25 & 299.6 & 4.21 & 0.63 & 0.633 & 0.104 & 1.019 \\
+3 & 50 & 592.2 & 8.31 & 1.25 & 0.641 & 0.098 & 0.987 \\
+3 & 100 & 1,131.8 & 15.88 & 2.41 & 0.639 & 0.110 & 0.984 \\
+3 & 200 & 2,107.8 & 29.61 & 4.51 & 0.669 & 0.140 & 1.061 \\
+3 & 300 & 2,899.2 & 40.82 & 6.25 & 0.674 & 0.124 & 0.974 \\
+\midrule
+4 & 25 & 416.6 & 5.81 & 0.86 & 0.609 & 0.115 & 1.033 \\
+4 & 50 & 809.0 & 11.27 & 1.68 & 0.614 & 0.101 & 0.966 \\
+4 & 100 & 1,539.0 & 21.45 & 3.20 & 0.611 & 0.120 & 1.020 \\
+4 & 200 & 2,633.2 & 36.80 & 5.53 & 0.652 & 0.136 & 1.051 \\
+4 & 300 & 3,378.8 & 47.38 & 7.19 & 0.671 & 0.121 & 1.002 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =========================================================
+\section{Discussion, Threats to Validity, and Limitations}
+\label{sec:discussion}
+% =========================================================
+
+\subsection{Operational Guidance for BMS Architects}
+Taken together, Sections~\ref{sec:op_shift}--\ref{sec:embedded} yield a concrete engineering recipe for deploying probabilistic failure intelligence on low-cost BMS hardware. First, prefer a single monotonic discrete-time hazard ensemble (depth 2--3, 100--200 trees, 9--28\,KiB SRAM) over independent fixed-horizon classifiers to guarantee coherent risk ordering across horizons while improving shift robustness. Second, monitor normalized Wasserstein-1 feature drift continuously on unlabeled telemetry rather than waiting for post-mortem failure labels. Third, treat post-hoc Tier-1 recalibration (32--48 labeled cycles, 0.25\,KiB LUT) as the first-line repair for partial-discharge and within-chemistry operational drift, reserving Tier-2 topology-frozen leaf-weight refitting (32--64 cycles, 6.98\,KiB) for cross-chemistry deployments where voltage-window mismatch degrades ranking. Fourth, retain the deterministic $0.80 - \text{SOH}$ rule as a transparent champion--challenger safety fallback while target labels accumulate in Zone~3.
+
+\subsection{Threats to Validity and Limitations}
+Four principal limitations bound the scope of our findings and motivate targeted follow-up research:
+
+\textit{Construct validity (observational shift and proxy endpoints):} Our controlled operational shift suite perturbs observed features while holding true SOH trajectories fixed. In real field deployments, shallow partial cycling also alters electrochemical aging kinetics (e.g., mitigating SEI fracture or lithium plating), creating degradation-coupled shift. Similarly, the composite endpoint in (\ref{eq:endpoint}) is a physically motivated margin proxy rather than teardown-verified failure, and online field labels inherit estimation noise from coulomb-counting or OCV-based SOH trackers.
+
+\textit{Internal validity (finite cohort sizes):} While 20 physical-battery resplits on NASA Ames and five cell-disjoint splits on Severson and Battery Archive control for within-cell autocorrelation, smaller cohorts such as SNL NMC (6 cells) and Oxford (5 cells) exhibit wider sampling uncertainty. Furthermore, our ESP32-S3 PSRAM latencies rely on verified x86 \texttt{gcc -O2} cycle timings scaled by measured PSRAM fetch ratios alongside sub-millisecond SRAM execution; end-to-end power consumption under continuous Wi-Fi telemetry remains to be profiled on pack hardware.
+
+\textit{External validity (cell-to-pack scaling):} All eight cohorts comprise cell-level laboratory tests. Extending the framework to multi-series battery packs requires accounting for inter-cell thermal gradients, state-of-charge imbalance, and weakest-cell failure dominance.
+
+\textit{Model-family scope:} Keeping a single gradient-boosted tree backbone maximized firmware simplicity and OTA efficiency. Investigating direct weight-space adaptation and chemistry-conditioned hypernetworks for compact neural sequence models represents a complementary research avenue for higher-compute BMS controllers.
+
+% =========================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% =========================================================
+
+This article presented a unified, shift-aware reliability framework that bridges statistical calibration theory, cross-chemistry transfer validity, and embedded microcontroller engineering for lithium-ion battery management systems. Across 20 physical-battery resplits on NASA Ames LCO cells, controlled operational shift---driven overwhelmingly by partial depth-of-discharge truncation---degrades probability calibration while leaving cycle ranking intact. Target-domain isotonic recalibration restores decision-grade calibration ($\epsilon=0.15$ at 90\% confidence) within 32 to 48 labeled field cycles, outperforms standalone domain-randomized retraining, and lowers high-consequence 20:1 dispatch cost from 1.276 under shift to 1.093.
+
+Expanding validation to 246 physically distinct cells across eight public cohorts and four cathode chemistries (LCO, LFP, NMC, and NCA), we demonstrated that shortcut-free cross-chemistry transfer breaks ranking on diverse LFP and NMC fleets where recalibration alone saturates. Our firmware-native Tier-2 topology-frozen leaf-weight refit with voltage-window alignment restores LCO-to-LFP discrimination from 0.682 to 0.800 AUROC at 32 target cycles and achieves 0.020 ECE and 0.204 dispatch cost at 64 cycles---where full target retraining collapses to chance. Implemented as a flat C tree engine on an ESP32-S3 microcontroller with sub-millisecond SRAM inference and $\le 1.1\times 10^{-6}$ Python parity, the two-tier OTA protocol cuts update payloads by 84.8\% to 99.5\%, while a shallow depth-2, 100-tree ensemble achieves a 9.39\,KiB footprint with superior shifted calibration over deeper 47.4\,KiB models.
+
+\section*{Code and Data Availability}
+All experiment scripts, pre-registered Battery Archive audit logs, and ESP32-S3 firmware (\texttt{esp32\_firmware/} and \texttt{arduino\_firmware/}) are publicly archived at \href{https://github.com/touhidsiddiqueeraj-bit/Robustness-of-Multihorizon-Battery-Failure-Intelligence}{Robustness-of-Multihorizon-Battery-Failure-Intelligence} and \href{https://github.com/touhidsiddiqueeraj-bit/Multi-Horizon-Hazard-Models-for-Battery-Failure-Prediction}{Multi-Horizon-Hazard-Models-for-Battery-Failure-Prediction}.
+
+\begin{thebibliography}{99}\footnotesize
+\setlength{\itemsep}{1.1pt}
+
+\bibitem{che2023ees}
+Y.~Che, X.~Hu, X.~Lin, J.~Guo, and R.~Teodorescu, ``Health prognostics for lithium-ion batteries: Mechanisms, methods, and prospects,'' \emph{Energy Environ.\ Sci.}, vol.~16, no.~2, pp.~338--371, 2023, doi: 10.1039/d2ee03019e.
+
+\bibitem{wang2025rser}
+Y.~Wang \emph{et al.}, ``A detailed review of machine learning-based state of health estimation for lithium-ion batteries: Data, features, algorithms, and future challenges,'' \emph{Renew.\ Sustain.\ Energy Rev.}, 2025.
+
+\bibitem{preger2020snl}
+Y.~Preger \emph{et al.}, ``Degradation of commercial lithium-ion cells as a function of chemistry and cycling conditions,'' \emph{J.\ Electrochem.\ Soc.}, vol.~167, no.~12, Art.\ no.\ 120532, 2020.
+
+\bibitem{attia2022knees}
+P.~M. Attia \emph{et al.}, ``Review---`Knees' in lithium-ion battery aging trajectories,'' \emph{J.\ Electrochem.\ Soc.}, vol.~169, no.~6, Art.\ no.\ 060517, 2022, doi: 10.1149/1945-7111/ac6d13.
+
+\bibitem{lu2023nature}
+J.~Lu, R.~Xiong, J.~Tian, C.~Wang, and F.~Sun, ``Deep learning to estimate lithium-ion battery state of health without additional degradation experiments,'' \emph{Nature Commun.}, vol.~14, 2023, doi: 10.1038/s41467-023-38458-w.
+
+\bibitem{massaoudi2024ojia}
+M.~Massaoudi, H.~Abu-Rub, and A.~Ghrayeb, ``Advancing lithium-ion battery health prognostics with deep learning: A review and case study,'' \emph{IEEE Open J.\ Ind.\ Appl.}, vol.~5, pp.~43--62, 2024, doi: 10.1109/ojia.2024.3354899.
+
+\bibitem{li2026jechem}
+Y.~Li, H.~Shi, S.~Wang, Q.~Huang, C.~Liu, S.~Nie, X.~Jia, and T.~Luo, ``A comprehensive review of remaining useful life prediction methods for lithium-ion batteries: Models, trends, and engineering applications,'' \emph{J.\ Energy Chem.}, vol.~112, pp.~384--414, 2026, doi: 10.1016/j.jechem.2025.08.056.
+
+\bibitem{naeini2015ece}
+M.~P. Naeini, G.~F. Cooper, and M.~Hauskrecht, ``Obtaining well calibrated probabilities using Bayesian binning,'' in \emph{Proc.\ 29th AAAI Conf.\ Artif.\ Intell.}, vol.~29, 2015.
+
+\bibitem{guo2017calibration}
+C.~Guo, G.~Pleiss, Y.~Sun, and K.~Q. Weinberger, ``On calibration of modern neural networks,'' in \emph{Proc.\ 34th Int.\ Conf.\ Mach.\ Learn.\ (ICML)}, 2017.
+
+\bibitem{thelen2024npj}
+A.~Thelen, X.~Huan, N.~Paulson, S.~Onori, Z.~Hu, and C.~Hu, ``Probabilistic machine learning for battery health diagnostics and prognostics---review and perspectives,'' \emph{npj Mater.\ Sustain.}, vol.~2, Art.\ no.\ 14, 2024, doi: 10.1038/s44296-024-00011-1.
+
+\bibitem{bairwa2025scirep}
+B.~Bairwa, K.~Pareek, and V.~K. Jadoun, ``Cycle based state of health estimation of lithium ion cells using deep learning architectures,'' \emph{Sci.\ Rep.}, vol.~15, Art.\ no.\ 37078, 2025, doi: 10.1038/s41598-025-20995-7.
+
+\bibitem{jafari2024xgb}
+S.~Jafari, J.-H. Yang, and Y.-C. Byun, ``Optimized XGBoost modeling for accurate battery capacity degradation prediction,'' \emph{Results Eng.}, vol.~24, Art.\ no.\ 102786, 2024, doi: 10.1016/j.rineng.2024.102786.
+
+\bibitem{wang2024jes}
+F.~Wang, Z.~Zhai, B.~Liu, S.~Zheng, Z.~Zhao, and X.~Chen, ``Open access dataset, code library and benchmarking deep learning approaches for state-of-health estimation of lithium-ion batteries,'' \emph{J.\ Energy Storage}, vol.~77, Art.\ no.\ 109884, 2024, doi: 10.1016/j.est.2023.109884.
+
+\bibitem{wang2025est}
+S.~Wang, P.~Wang, L.~Li, K.~Li, H.~Xie, and F.~Jiang, ``An enhanced deep learning framework for state of health and remaining useful life prediction of lithium-ion battery based on discharge fragments,'' \emph{J.\ Energy Storage}, vol.~107, Art.\ no.\ 114952, 2025, doi: 10.1016/j.est.2024.114952.
+
+\bibitem{ovadia2019shift}
+Y.~Ovadia \emph{et al.}, ``Can you trust your model's uncertainty? Evaluating predictive uncertainty under dataset shift,'' in \emph{Proc.\ 33rd Conf.\ Neural Inf.\ Process.\ Syst.\ (NeurIPS)}, 2019.
+
+\bibitem{gawlikowski2023air}
+J.~Gawlikowski, C.~R. N. Tassi, M.~Ali \emph{et al.}, ``A survey of uncertainty in deep neural networks,'' \emph{Artif.\ Intell.\ Rev.}, 2023.
+
+\bibitem{wu2026aimag}
+J.~Wu, ``Distribution shifts in trustworthy machine learning,'' \emph{AI Mag.}, vol.~47, no.~1, 2026, doi: 10.1002/aaai.70057.
+
+\bibitem{mdpi2026conformal}
+T.~Zhang, L.~Akter, X.~Peng, and M.~R. H. R. Sarkar, ``Diagnosing conformal coverage failure under battery deployment shift for joint state-of-charge and state-of-health estimation,'' \emph{Processes}, vol.~14, no.~21, Art.\ no.\ 3557, Nov.\ 2026. [Online]. Available: \url{https://www.mdpi.com/2227-9717/14/21/3557}
+
+\bibitem{scheikl2023ral}
+P.~M. Scheikl \emph{et al.}, ``Sim-to-real transfer for visual reinforcement learning of deformable object manipulation for robot-assisted surgery,'' \emph{IEEE Robot.\ Autom.\ Lett.}, vol.~8, no.~2, pp.~560--567, 2023, doi: 10.1109/LRA.2023.3238233.
+
+\bibitem{guitalopez2025eaai}
+L.~G\"{u}ita-L\'{o}pez, J.~Boal, and A.~J. L\'{o}pez-L\'{o}pez, ``Sim-to-real transfer via a style-identified cycle consistent generative adversarial network: Zero-shot deployment on robotic manipulators through visual domain adaptation,'' \emph{Eng.\ Appl.\ Artif.\ Intell.}, vol.~159, Art.\ no.\ 111510, 2025, doi: 10.1016/j.engappai.2025.111510.
+
+\bibitem{aims2026risk}
+M.~M. Bayat, ``Risk-aware maintenance optimization for lithium-ion batteries,'' \emph{J.\ Ind.\ Manag.\ Optim.}, vol.~22, no.~12, pp.~6840--6866, Nov.\ 2026, doi: 10.3934/jimo.2026228.
+
+\bibitem{siddiquee2026iccit}
+H.~T. Siddiquee, J.~I. Chowdhury, S.~S. Islam, F.~H. Eshica, and T.~A. Shikdar, ``When battery failure models appear to transfer: Exposing health-state shortcuts under dataset and chemistry shift,'' in \emph{Proc.\ 29th Int.\ Conf.\ Comput.\ Inf.\ Technol.\ (ICCIT)}, Cox's Bazar, Bangladesh, Dec.\ 2026.
+
+\bibitem{zhu2025dat}
+B.~Zhu, L.~Jia, Q.~Pan, and H.~Zhang, ``Cross-domain battery SOH and RUL estimation via Domain-Adaptive Transformer,'' \emph{Energy}, vol.~341, 2025. [Online]. Available: \url{https://ideas.repec.org/a/eee/energy/v341y2025ics0360544225049308.html}
+
+\bibitem{sage2026cross}
+M.~Tanveer and H.~S. Kim, ``A physics-informed generalizable estimator for cross-chemistry state-of-health and remaining-useful-life prognostics of heterogeneous lithium-ion cells,'' \emph{Mathematics}, vol.~14, no.~23, Art.\ no.\ 4424, Dec.\ 2026. [Online]. Available: \url{https://www.mdpi.com/2227-7390/14/23/4424}
+
+\bibitem{damoe2026batteries}
+T.~Liu, W.~Li, and Z.~Li, ``Domain-Adaptive Mixture-of-Experts for cross-dataset lithium-ion battery state-of-health prediction via adaptive strategy selection,'' \emph{Batteries}, vol.~12, no.~9, Art.\ no.\ 359, Sep.\ 2026, doi: 10.3390/batteries12090359.
+
+\bibitem{acs2026drl}
+E.~Koukoyi, S.~Wang, X.~Li, L.~Cheng, E.~D. Bobobee, and C.~Fernandez, ``Adaptive state of charge and state of health estimation through optimized deep reinforcement learning with dynamic agent selection and test-time training tailored to dynamic operating conditions,'' \emph{ACS Appl.\ Eng.\ Mater.}, vol.~4, no.~11, pp.~6447--6468, Nov.\ 2026, doi: 10.1021/acsaenm.6c00932.
+
+\bibitem{pang2026energy}
+H.~Pang, X.~Qu, K.~Chen, X.~Yan, A.~F. Burke, and J.~Zhao, ``A transferable deep learning framework for cross-chemistry and cross-scale state of health estimation in lithium-ion batteries,'' \emph{Energy}, vol.~354, Art.\ no.\ 141079, 2026, doi: 10.1016/j.energy.2026.141079.
+
+\bibitem{tetik2026jes}
+T.~Tetik, ``Feature engineering and explainable artificial intelligence for state of health estimation of lithium-ion batteries,'' \emph{J.\ Energy Storage}, vol.~144, Art.\ no.\ 119873, 2026, doi: 10.1016/j.est.2025.119873.
+
+\bibitem{sun2025scirep}
+L.~Sun, X.~Huang, J.~Liu, J.~Song, and S.~Wu, ``Remaining useful life prediction of lithium batteries based on jump connection multi-scale CNN,'' \emph{Sci.\ Rep.}, vol.~15, Art.\ no.\ 32873, 2025, doi: 10.1038/s41598-025-08619-6.
+
+\bibitem{liu2024apenergy}
+Y.~Liu, B.~Hou, M.~Ahmed, Z.~Mao, J.~Feng, and Z.~Chen, ``A hybrid deep learning approach for remaining useful life prediction of lithium-ion batteries based on discharging fragments,'' \emph{Appl.\ Energy}, vol.~358, Art.\ no.\ 122555, 2024, doi: 10.1016/j.apenergy.2023.122555.
+
+\bibitem{zhao2024apenergy}
+B.~Zhao, W.~Zhang, Y.~Zhang, C.~Zhang, C.~Zhang, and J.~Zhang, ``Research on the remaining useful life prediction method for lithium-ion batteries by fusion of feature engineering and deep learning,'' \emph{Appl.\ Energy}, vol.~358, Art.\ no.\ 122325, 2024, doi: 10.1016/j.apenergy.2023.122325.
+
+\bibitem{rastegarpanah2024batteries}
+A.~Rastegarpanah, M.~E. Asif, and R.~Stolkin, ``Hybrid neural networks for enhanced predictions of remaining useful life in lithium-ion batteries,'' \emph{Batteries}, vol.~10, no.~3, Art.\ no.\ 106, 2024, doi: 10.3390/batteries10030106.
+
+\bibitem{li2023egyr}
+J.~Li, S.~Zhao, M.~S. Miah, and M.~Niu, ``Remaining useful life prediction of lithium-ion batteries via an EIS based deep learning approach,'' \emph{Energy Rep.}, vol.~10, pp.~3629--3638, 2023, doi: 10.1016/j.egyr.2023.10.030.
+
+\bibitem{chen2025energy}
+J.~Chen, P.~Li, and L.~Wu, ``Joint prediction of state of health and remaining useful life of lithium-ion batteries using single-cycle charging data,'' \emph{Energy}, 2025.
+
+\bibitem{li2026iwadic}
+H.~Li, ``Battery health prediction of new energy vehicles based on LightGBM,'' in \emph{Proc.\ Int.\ Workshop Adv.\ Deep Learn.\ Image Anal.\ Comput.\ Vis.\ (IWADIC)}, 2026, pp.~80--89, doi: 10.2991/978-94-6239-648-7\_10.
+
+\bibitem{severson2019}
+K.~A. Severson, P.~M. Attia, N.~Jin \emph{et al.}, ``Data-driven prediction of battery cycle life before capacity degradation,'' \emph{Nature Energy}, vol.~4, pp.~383--391, 2019, doi: 10.1038/s41560-019-0356-8.
+
+\bibitem{attia2021jes}
+P.~M. Attia, K.~A. Severson, and J.~D. Witmer, ``Statistical learning for accurate and interpretable battery lifetime prediction,'' \emph{J.\ Electrochem.\ Soc.}, vol.~168, no.~9, Art.\ no.\ 090547, 2021, doi: 10.1149/1945-7111/ac2704.
+
+\bibitem{nicolae2025tmlr}
+C.-D. Nicolae, S.~Sameer, N.~Sun, and K.~Yan, ``Optimizing cycle life prediction of lithium-ion batteries via a physics-informed model,'' \emph{Trans.\ Mach.\ Learn.\ Res.}, 2025, arXiv:2404.17174.
+
+\bibitem{dosreis2021egyai}
+G.~dos Reis, C.~Strange, M.~Yadav, and S.~Li, ``Lithium-ion battery data and where to find it,'' \emph{Energy AI}, vol.~5, Art.\ no.\ 100081, 2021, doi: 10.1016/j.egyai.2021.100081.
+
+\bibitem{li2025wevj}
+D.~Li, J.~Nan, A.~F. Burke, and J.~Zhao, ``Battery prognostics and health management: AI and big data,'' \emph{World Electr.\ Veh.\ J.}, vol.~16, no.~1, Art.\ no.\ 10, 2025, doi: 10.3390/wevj16010010.
+
+\bibitem{batterylife2025}
+R.~Tan, W.~Hong, J.~Tang, X.~Lu, R.~Ma, X.~Zheng, J.~Li, J.~Huang, and T.-Y. Zhang, ``BatteryLife: A comprehensive dataset and benchmark for battery life prediction,'' in \emph{Proc.\ 31st ACM SIGKDD Conf.\ Knowl.\ Discov.\ Data Min.}, 2025, arXiv:2502.18807.
+
+\bibitem{ibraheem2025egyai}
+R.~Ibraheem, T.~I. Cannings, T.~Sell, and G.~dos Reis, ``Robust survival model for the prediction of Li-ion battery lifetime reliability and risk functions,'' \emph{Energy AI}, vol.~19, Art.\ no.\ 100465, 2025, doi: 10.1016/j.egyai.2024.100465.
+
+\bibitem{li2024crps}
+T.~Li, Z.~Zhou, A.~Thelen, D.~A. Howey, and C.~Hu, ``Predicting battery lifetime under varying usage conditions from early aging data,'' \emph{Cell Rep.\ Phys.\ Sci.}, vol.~5, no.~4, Art.\ no.\ 101891, 2024, doi: 10.1016/j.xcrp.2024.101891.
+
+\bibitem{yao2024batteries}
+J.~Yao, Q.~Gao, T.~Gao, B.~Jiang, and K.~M. Powell, ``A physics-guided machine learning approach to capacity fading mechanism detection and fading rate prediction using early cycle data,'' \emph{Batteries}, vol.~10, no.~8, Art.\ no.\ 283, 2024, doi: 10.3390/batteries10080283.
+
+\bibitem{platt1999}
+J.~C. Platt, ``Probabilistic outputs for support vector machines and comparisons to regularized likelihood methods,'' in \emph{Advances in Large Margin Classifiers}. Cambridge, MA, USA: MIT Press, 1999, pp.~61--74.
+
+\bibitem{zadrozny2002kdd}
+B.~Zadrozny and C.~Elkan, ``Transforming classifier scores into accurate multiclass probability estimates,'' in \emph{Proc.\ 8th ACM SIGKDD Int.\ Conf.\ Knowl.\ Discov.\ Data Min.}, 2002, pp.~694--699.
+
+\bibitem{kull2017beta}
+M.~Kull, T.~S. Filho, and P.~Flach, ``Beta calibration: A well-founded and easily implemented improvement on logistic calibration for binary classifiers,'' in \emph{Proc.\ 20th Int.\ Conf.\ Artif.\ Intell.\ Stat.\ (AISTATS)}, 2017.
+
+\bibitem{goldstein2020xcal}
+M.~Goldstein, X.~Han, A.~Puli, and R.~Ranganath, ``X-CAL: Explicit calibration for survival analysis,'' in \emph{Adv.\ Neural Inf.\ Process.\ Syst.\ (NeurIPS)}, vol.~33, 2020, pp.~12759--12771.
+
+\bibitem{levi2022sensors}
+D.~Levi, L.~Gispan, N.~Giladi, and E.~Fetaya, ``Evaluating and calibrating uncertainty prediction in regression tasks,'' \emph{Sensors}, vol.~22, no.~15, Art.\ no.\ 5540, 2022, doi: 10.3390/s22155540.
+
+\bibitem{mdpi2026make}
+D.~\v{S}abanovi\'{c}, T.~Kr\v{c}mar, Z.~Krpi\'{c}, and I.~Luki\'{c}, ``Calibration, architecture, and distribution shift in predictive uncertainty estimation,'' \emph{Mach.\ Learn.\ Knowl.\ Extr.}, vol.~8, no.~7, Art.\ no.\ 179, Jun.\ 2026. [Online]. Available: \url{https://www.mdpi.com/2504-4990/8/7/179}
+
+\bibitem{zhang2026jcst}
+M.-L. Zhang and D.-B. Wang, ``Uncertainty calibration in deep learning: Methods, emerging challenges, and LLM frontiers,'' \emph{J.\ Comput.\ Sci.\ Technol.}, vol.~41, no.~1, pp.~318--340, 2026, doi: 10.1007/s11390-026-6426-z.
+
+\bibitem{angelopoulos2023conformal}
+A.~N. Angelopoulos and S.~Bates, ``Conformal prediction: A gentle introduction,'' \emph{Found.\ Trends Mach.\ Learn.}, vol.~16, no.~4, pp.~494--591, 2023, doi: 10.1561/2200000101.
+
+\bibitem{gibbs2024jmlr}
+I.~Gibbs and E.~J. Cand\`{e}s, ``Conformal inference for online prediction with arbitrary distribution shifts,'' \emph{J.\ Mach.\ Learn.\ Res.}, 2024.
+
+\bibitem{mdpi2025probsoh}
+Q.~Wang, H.~Yan, Y.~Wang, Y.~Yang, X.~Liu, Z.~Zhu, G.~Huang, and Z.~Huang, ``Probabilistic state of health prediction for lithium-ion batteries based on incremental capacity and differential voltage curves,'' \emph{Energies}, vol.~18, no.~20, Art.\ no.\ 5450, Oct.\ 2025. [Online]. Available: \url{https://www.mdpi.com/1996-1073/18/20/5450}
+
+\bibitem{mdpi2025automl}
+R.~B. K. Parambu, M.~E. Farrag, I.~A. Gowaid, and C.~N. Ibem, ``AutoML-assisted classification of Li-ion cell chemistries from cycle life data: A scalable framework for second-life sorting,'' \emph{Energies}, vol.~18, no.~21, Art.\ no.\ 5738, Oct.\ 2025, doi: 10.3390/en18215738.
+
+\bibitem{dong2025tte}
+G.~Dong, N.~Hua, H.~Chen, and Y.~Lou, ``Deep transfer learning enabled state of health estimation of lithium-ion battery using voltage sample entropy under fast charging profiles,'' \emph{IEEE Trans.\ Transp.\ Electrific.}, vol.~11, no.~1, pp.~3703--3714, 2025, doi: 10.1109/tte.2024.3445344.
+
+\bibitem{ozarslan2026dsoh}
+E.~B. \"{O}zarslan \emph{et al.}, ``Window-based $\Delta$SOH transfer learning for cross-chemistry lithium-ion battery state-of-health estimation using GRU with temporal attention,'' Sep.\ 2026. [Online]. Available: \url{https://www.researchgate.net/publication/416916621_Window-Based_DSOH_Transfer_Learning_for_Cross-Chemistry_Lithium-Ion_Battery_State-of-Health_Estimation_Using_GRU_with_Temporal_Attention}
+
+\bibitem{gujar2026tinyml}
+V.~Gujar, A.~Ambhore, S.~Aglawe, A.~Kawade, H.~L. Jadhav, and S.~G. Tathe, ``Intelligent EV battery health monitoring system using TinyML,'' \emph{Int.\ J.\ Creat.\ Res.\ Thoughts}, 2026. [Online]. Available: \url{https://www.ijcrt.org/papers/IJCRT2602545.pdf}
+
+\bibitem{chen2016xgb}
+T.~Chen and C.~Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc.\ 22nd ACM SIGKDD Int.\ Conf.\ Knowl.\ Discov.\ Data Min.}, 2016, pp.~785--794, doi: 10.1145/2939672.2939785.
+
+\bibitem{ke2017lgbm}
+G.~Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Adv.\ Neural Inf.\ Process.\ Syst.}, vol.~30, 2017.
+
+\bibitem{xu2024plos}
+G.~Xu, J.~Xu, and Y.~Zhu, ``LSTM-based estimation of lithium-ion battery SOH using data characteristics and spatio-temporal attention,'' \emph{PLoS ONE}, vol.~19, no.~12, Art.\ no.\ e0312856, 2024, doi: 10.1371/journal.pone.0312856.
+
+\bibitem{jin2021electronics}
+S.~Jin, X.~Sui, X.~Huang, S.~Wang, R.~Teodorescu, and D.-I. Stroe, ``Overview of machine learning methods for lithium-ion battery remaining useful lifetime prediction,'' \emph{Electronics}, vol.~10, no.~24, Art.\ no.\ 3126, 2021, doi: 10.3390/electronics10243126.
+
+\bibitem{wang2021actuators}
+Z.~Wang, Q.~Ma, and Y.~Guo, ``Remaining useful life prediction of lithium-ion batteries based on deep learning and soft sensing,'' \emph{Actuators}, vol.~10, no.~9, Art.\ no.\ 234, 2021, doi: 10.3390/act10090234.
+
+\bibitem{nasa2007}
+B.~Saha and K.~Goebel, ``Battery Data Set,'' NASA Ames Prognostics Data Repository, Moffett Field, CA, USA, 2007.
+
+\bibitem{calce2023}
+CALCE Battery Research Group, ``Battery data: CX2 battery aging datasets,'' Univ.\ of Maryland, College Park, MD, USA, 2023.
+
+\bibitem{oxford2017}
+D.~Howey and C.~Birkl, ``Oxford Battery Degradation Dataset 1: 8 Kokam (SLPB533459H4) 740\,mAh pouch cells,'' Univ.\ of Oxford, 2017, doi: 10.5287/bodleian:KO2kdmYGg.
+
+\end{thebibliography}
+\end{document}
